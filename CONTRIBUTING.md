@@ -69,6 +69,19 @@ change a driver emitter, a golden will diff — that's expected; review it, and 
 the change is intentional re-record with `npm run test:bless` and commit the
 updated goldens **in the same PR**.
 
+## Versioning & changelog
+
+Plotterbench follows [Semantic Versioning](https://semver.org). Notable changes
+are recorded in [`CHANGELOG.md`](CHANGELOG.md) in
+[Keep a Changelog](https://keepachangelog.com) format — if your PR is user-facing
+(a fix, a new capability, or anything that changes what the plotter does), add a
+line under the **`Unreleased`** section. New protocol/driver support and
+intentional driver-output ("blessed golden") changes are always at least a minor
+bump and must be called out.
+
+Releases are cut by maintainers: only tagged `vX.Y.Z` commits are releases —
+merging to `main` is not one.
+
 ## Reporting bugs
 
 Open an issue with steps to reproduce, your OS, the plotter/driver in use, and a

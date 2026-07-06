@@ -1381,25 +1381,27 @@ export default function App() {
         </div>
         </div>
 
+        <div className="section">
+        <h2>Optimizations</h2>
+        <div className={testPatternOn ? "dimmed" : undefined}>
+          <div className="field-grid">
+            <label className="field-grid-cell label" htmlFor="cb-optimize">Optimize paths</label>
+            <div className="field-grid-cell">
+              <input id="cb-optimize" className="field-checkbox" type="checkbox"
+                checked={optimizePaths} onChange={(e) => setOptimizePaths(e.target.checked)} disabled={plotActive || !displayParsed} />
+            </div>
+          </div>
+          {displayParsed && optimizePaths && (
+            <div className="optimize-summary">
+              {optimizeLoading && !optimizeStats && <div className="muted">Analyzing…</div>}
+              {optimizeStats && <OptimizeSummary stats={optimizeStats} />}
+            </div>
+          )}
+        </div>
+        </div>
+
         <div className="section section-grow">
         <h2>Instructions</h2>
-        {displayParsed && (
-          <div className={testPatternOn ? "dimmed" : undefined}>
-            <div className="field-grid">
-              <label className="field-grid-cell label" htmlFor="cb-optimize">Optimize paths</label>
-              <div className="field-grid-cell">
-                <input id="cb-optimize" className="field-checkbox" type="checkbox"
-                  checked={optimizePaths} onChange={(e) => setOptimizePaths(e.target.checked)} disabled={plotActive} />
-              </div>
-            </div>
-            {optimizePaths && (
-              <div className="optimize-summary">
-                {optimizeLoading && !optimizeStats && <div className="muted">Analyzing…</div>}
-                {optimizeStats && <OptimizeSummary stats={optimizeStats} />}
-              </div>
-            )}
-          </div>
-        )}
         <div className="instr-panel">
           <InstructionList
             polylines={plotPolylines}

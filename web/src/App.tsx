@@ -489,6 +489,16 @@ function fmtMm(mm: number): string {
   return `${mm.toFixed(1)} mm`;
 }
 
+// Elapsed plot time as MM:SS, widening to HH:MM:SS once past an hour.
+function fmtElapsed(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const s = total % 60;
+  const m = Math.floor(total / 60) % 60;
+  const h = Math.floor(total / 3600);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+}
+
 function OptimizeSummary({ stats }: { stats: OptimizeStats }) {
   const {
     originalCount, optimizedCount, merged,
@@ -618,6 +628,11 @@ export default function App() {
   const [expandedKeys, setExpandedKeys] = useState<Set<string>>(new Set());
 
   const [progress, setProgress] = useState<ProgressState>(null);
+  // Elapsed-time timer for the progress readout. `plotStartMs` is the wall-clock
+  // start (set on plot-start); `elapsedMs` ticks while plotting/paused and is
+  // frozen at its final value on a terminal phase so the total stays readable.
+  const plotStartMs = useRef<number>(0);
+  const [elapsedMs, setElapsedMs] = useState<number | null>(null);
   const [plotPolylines, setPlotPolylines] = useState<{ x: number; y: number }[][] | null>(null);
   // True while the post-transform/optimize path preview is being computed for a
   // freshly loaded/changed SVG (debounce + async plan), so the instruction list
@@ -684,9 +699,17 @@ export default function App() {
         if (ev.phase === "done") setStatus({ msg: "Plot complete", kind: "ok" });
         if (ev.phase === "error") setStatus({ msg: ev.message || "Error", kind: "error" });
         if (ev.phase === "cancelled") setStatus({ msg: "Cancelled", kind: "warn" });
+        // Freeze the elapsed timer at its final wall-clock value on a terminal
+        // phase, computed once here so it isn't up to a second stale.
+        if (ev.phase === "done" || ev.phase === "error" || ev.phase === "cancelled") {
+          if (plotStartMs.current) setElapsedMs(Date.now() - plotStartMs.current);
+        }
       } else if (ev.type === "plot-start") {
         setPlotPolylines(ev.polylines);
         setProgress(null);
+        // A fresh plot restarts the timer from zero.
+        plotStartMs.current = Date.now();
+        setElapsedMs(0);
       }
     });
     return () => close();
@@ -1005,6 +1028,17 @@ export default function App() {
   // loaded SVG, sizing/offset/rotation, path modifications, pen settings, and
   // the optimize toggle. Pausing does not unlock: Resume continues the same job.
   const plotActive = plotting || paused;
+
+  // Tick the elapsed timer ~once a second while a plot is running or paused
+  // (total wall-clock, pauses included). The interval stops on any terminal
+  // phase, leaving elapsedMs frozen at the final value set in the WS handler.
+  useEffect(() => {
+    if (!plotActive) return;
+    const id = setInterval(() => {
+      if (plotStartMs.current) setElapsedMs(Date.now() - plotStartMs.current);
+    }, 1000);
+    return () => clearInterval(id);
+  }, [plotActive]);
 
   // Live preview of the instruction list. Whenever the visible SVG or plot
   // options change, re-derive the post-transform/post-optimize polylines so
@@ -1491,6 +1525,7 @@ export default function App() {
           <>
             <div className="status">
               {progress.phase}: {progressIndexDisplay}/{progress.polylineCount}
+              {elapsedMs !== null && ` · ${fmtElapsed(elapsedMs)}`}
             </div>
             <div className="progress-bar"><div style={{ width: `${progressPct}%` }} /></div>
           </>

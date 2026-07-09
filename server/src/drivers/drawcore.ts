@@ -81,6 +81,16 @@ export class DrawCoreDriver extends SerialTransport implements PlotterDriver {
   }
 
   /**
+   * Declare the current physical position to be machine coord (xMm, yMm) via a
+   * G92 offset — the same mechanism as zeroPosition, just to a non-zero point,
+   * and in the same machine units moveTo uses. Z is left untouched for the same
+   * reason zeroPosition leaves it alone (it's the pen servo).
+   */
+  async setPosition(xMm: number, yMm: number) {
+    await this.send(`G92 X${xMm.toFixed(3)} Y${yMm.toFixed(3)}`);
+  }
+
+  /**
    * Pen up/down. DrawCore uses Z-axis moves to drive the pen servo.
    * Larger Z = pen DOWN (more pressure). Reads the Z-depth + pen-speed fields
    * from PenSettings; the servo-percent fields are for the EBB family and are

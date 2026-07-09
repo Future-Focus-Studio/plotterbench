@@ -49,6 +49,14 @@ export interface PlotterDriver {
   setIncrementalMode(): Promise<void>;
   /** Set the current physical X/Y as the origin (must not move the pen / Z axis). */
   zeroPosition(): Promise<void>;
+  /**
+   * Declare the current physical X/Y to be `(xMm, yMm)` in machine coordinates,
+   * WITHOUT moving the pen or the Z axis. This is `zeroPosition()` generalized to
+   * an arbitrary coordinate: it re-establishes the coordinate frame at a point the
+   * operator has lined the pen up over, so a plot can resume mid-drawing from that
+   * spot without homing. `zeroPosition()` is equivalent to `setPosition(0, 0)`.
+   */
+  setPosition(xMm: number, yMm: number): Promise<void>;
   penUp(pen: PenSettings): Promise<void>;
   penDown(pen: PenSettings): Promise<void>;
   moveTo(xMm: number, yMm: number, feedMmPerMin?: number): Promise<void>;

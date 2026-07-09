@@ -188,6 +188,25 @@ export class EBBDriver extends SerialTransport implements PlotterDriver {
     await this.send("CS").catch(() => {});
   }
 
+  /**
+   * Declare the current physical position to be machine coord (xMm, yMm). The EBB
+   * has no coordinate system of its own, so this is purely a host-side reset of
+   * the tracked motor step counters (using the same H-bot mm→step transform as
+   * moveTo). Subsequent moves are computed relative to this point, so a plot can
+   * resume from an operator-placed pen position. Moves nothing.
+   *
+   * Unlike zeroPosition, we do NOT send CS here: CS can only zero the firmware's
+   * step counter, which would contradict the non-zero host position we're setting.
+   * The counter is cosmetic (QS-only) and never consulted for motion — host
+   * tracking is authoritative — so leaving it be is both correct and harmless.
+   */
+  async setPosition(xMm: number, yMm: number) {
+    const xIn = xMm / MM_PER_INCH;
+    const yIn = yMm / MM_PER_INCH;
+    this.motor1Steps = Math.round(STEP_SCALE * (xIn + yIn));
+    this.motor2Steps = Math.round(STEP_SCALE * (xIn - yIn));
+  }
+
   // ---- Pen (servo) ----
 
   async penUp(pen: PenSettings) {

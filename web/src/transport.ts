@@ -22,6 +22,13 @@ export interface PlotterApi {
   motors(enable: boolean): Promise<{ ok: true }>;
   home(): Promise<{ ok: true }>;
   setOrigin(): Promise<{ ok: true }>;
+  /**
+   * Resume-from-pin: declare the pen to be at the start of the polyline selected
+   * by `options.startPolylineIndex`, so a subsequent plot(startPolylineIndex)
+   * continues from that stroke without homing. Returns the (x, y) page-mm point
+   * the server recomputed, for display/confirmation.
+   */
+  setStartPoint(svg: string, options: PlotOptions): Promise<{ ok: true; index: number; x: number; y: number }>;
   plot(svg: string, options: PlotOptions): Promise<{ started: true; polylineCount: number }>;
   cancel(): Promise<{ ok: true }>;
   pause(): Promise<{ ok: true }>;
@@ -72,6 +79,7 @@ export function createHttpTransport(): Transport {
     motors: (enable) => req("/api/motors", { method: "POST", body: JSON.stringify({ enable }) }),
     home: () => req("/api/home", { method: "POST" }),
     setOrigin: () => req("/api/set-origin", { method: "POST" }),
+    setStartPoint: (svg, options) => req("/api/set-origin-at", { method: "POST", body: JSON.stringify({ svg, options }) }),
     plot: (svg, options) => req("/api/plot", { method: "POST", body: JSON.stringify({ svg, options }) }),
     cancel: () => req("/api/cancel", { method: "POST" }),
     pause: () => req("/api/pause", { method: "POST" }),

@@ -149,6 +149,24 @@ export class Plotter {
     this.currentFeedMmPerMin = null;
   }
 
+  /**
+   * Declare the pen to be physically at page coordinate (xMm, yMm) — the resume
+   * primitive. Parallels zeroHere but re-establishes the frame at an arbitrary
+   * point instead of the origin: the caller has lined the pen up over (xMm, yMm)
+   * by eye, and we tell the device its current position is that page point (in
+   * machine coordinates, mirroring how moveToPage maps page → machine). A
+   * subsequent moveToPage(xMm, yMm) is then a no-op, so a plot can continue from
+   * this stroke without homing or re-zeroing. Moves nothing.
+   */
+  async setPositionHere(xMm: number, yMm: number, opts: PlotOptions) {
+    await this.device.setAbsoluteMode();
+    const [mx, my] = toMachineCoords(xMm, yMm, opts);
+    await this.device.setPosition(mx, my);
+    this.currentXmm = xMm;
+    this.currentYmm = yMm;
+    this.currentFeedMmPerMin = null;
+  }
+
   async plot(flat: FlattenResult, opts: PlotOptions, onProgress?: ProgressCb, onStart?: StartCb): Promise<void> {
     if (this.running) throw new Error("Plot already in progress");
     this.running = true;

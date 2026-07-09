@@ -244,6 +244,38 @@ app.post("/api/set-origin", async (_req, res) => {
   }
 });
 
+// Resume-from-pin: establish the coordinate frame at the START of polyline N
+// instead of the top-left origin. The operator has physically lined the pen up
+// over segment N's start, and confirms that here; we recompute N's start
+// coordinate from the SAME flatten → plan pipeline the plot uses (so it matches
+// the plot loop exactly), then declare the pen to be at that page point. Begin
+// plot then runs with startPolylineIndex = N and continues from there, without
+// homing or re-zeroing. `options.startPolylineIndex` selects N (0-based).
+app.post("/api/set-origin-at", async (req, res) => {
+  const svg = parseOrReject(res, SvgFieldSchema, req.body?.svg);
+  if (svg === undefined) return;
+  const opts = parseOrReject(res, PlotOptionsBodySchema, req.body?.options);
+  if (!opts) return;
+  if (!driver.isOpen()) return res.status(400).json({ error: "not connected" });
+  if (plotter.isRunning()) return res.status(409).json({ error: "already plotting" });
+  try {
+    const flat = await flattenSvg(svg, { mmPerUnit: opts.svgUnitsToMm });
+    // Same pipeline the plot loop uses (transform → optimize → reverse → clamp),
+    // so polylines[N][0] is exactly the point the plot will pen-down at.
+    const polylines = planPolylines(flat, opts);
+    const count = polylines.length;
+    if (count === 0) return res.status(400).json({ error: "nothing to plot" });
+    const idx = Math.max(0, Math.min(opts.startPolylineIndex | 0, count - 1));
+    const start = polylines[idx]?.[0];
+    if (!start) return res.status(400).json({ error: "segment has no start point" });
+    await plotter.setPositionHere(start.x, start.y, opts);
+    originEstablished = true;
+    res.json({ ok: true, index: idx, x: start.x, y: start.y });
+  } catch (err) {
+    res.status(500).json({ error: (err as Error).message });
+  }
+});
+
 app.post("/api/optimize", async (req, res) => {
   const svg = parseOrReject(res, SvgFieldSchema, req.body?.svg);
   if (svg === undefined) return;

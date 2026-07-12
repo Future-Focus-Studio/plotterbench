@@ -467,6 +467,93 @@ dialog.modal::backdrop { background: rgba(0, 0, 0, 0.55); }
 /* Inline confirmation that origin was captured. */
 .modal-origin-set { font-size: 13px; color: #7ec77e; margin: 4px 0 0; }
 
+/* SVG analysis overlay (prototype). */
+/* Header row: modal title left, analysis duration right-justified. */
+.analysis-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.analysis-header .modal-title { margin: 0; }
+.analysis-steps {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+}
+.analysis-steps > li { color: #666; letter-spacing: 0.01em; }
+.analysis-steps > li.active { color: #e5e5e5; }
+.analysis-steps > li.done { color: #7ec77e; }
+/* Indeterminate variant of the shared .progress-bar: a slice sweeps L→R while
+   the analysis is running; the bar snaps to a full green fill when it's done. */
+.analysis-bar { margin-top: 0; margin-bottom: 14px; }
+.analysis-bar.indeterminate > div {
+  width: 35%;
+  border-radius: 3px;
+  animation: analysis-sweep 1.1s ease-in-out infinite;
+}
+@keyframes analysis-sweep {
+  0% { margin-left: -35%; }
+  100% { margin-left: 100%; }
+}
+.analysis-metrics { font-size: 13px; }
+/* Live elapsed seconds pinned to the right of the active step. */
+.analysis-elapsed { float: right; color: #888; font-variant-numeric: tabular-nums; }
+/* Completed-analysis line: total time + a duration-based feasibility badge. */
+.analysis-result {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: #ccc;
+  margin: 12px 0 16px;
+  font-variant-numeric: tabular-nums;
+}
+.analysis-result-label { font-weight: 600; }
+/* Analysis duration pushed to the right, de-emphasised as a secondary detail. */
+.analysis-result-time { margin-left: auto; color: #888; font-size: 12px; }
+/* Immediate "this file is heavy" banner, shown from the profile alone. */
+.analysis-warn {
+  font-size: 12px;
+  line-height: 1.45;
+  color: #e0a25a;
+  background: #2a2015;
+  border: 1px solid #4a3826;
+  border-radius: 6px;
+  padding: 8px 10px;
+  margin: 0 0 14px;
+}
+/* File size / element count echoed under the error headline. */
+.analysis-profile-line { font-size: 12px; color: #aaa; margin: 0 0 8px; font-variant-numeric: tabular-nums; }
+.complexity-badge {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 10px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.complexity-badge.low { background: #1f3d24; color: #7ec77e; }
+.complexity-badge.medium { background: #3d3a1f; color: #d6c74e; }
+.complexity-badge.high { background: #3d2c1f; color: #e0a25a; }
+.complexity-badge.very-high { background: #3d1f22; color: #e06a6a; }
+.analysis-error {
+  font-size: 12px;
+  color: #e06a6a;
+  background: #2a1a1a;
+  border: 1px solid #4a2626;
+  border-radius: 6px;
+  padding: 8px 10px;
+  margin: 0 0 8px;
+  word-break: break-word;
+}
+
 /* Scrollbars — themed to the dark palette instead of the OS default light bars.
    Firefox uses scrollbar-width/-color; Blink/WebKit use the ::-webkit-scrollbar
    pseudo-elements. A transparent track + padding-box thumb lets the underlying

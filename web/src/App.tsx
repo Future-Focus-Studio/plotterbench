@@ -499,6 +499,218 @@ function fmtElapsed(ms: number): string {
   return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
 }
 
+// Whole-number count with thousands separators (e.g. 128,540). Used for the
+// "big" complexity figures where 128540 is hard to eyeball at a glance.
+function fmtCount(n: number): string {
+  return Math.round(n).toLocaleString("en-US");
+}
+
+// Human file size (e.g. "12.4 MB"). The overlay shows this the instant a file
+// loads — it's the fastest signal we have that a file might be trouble.
+function fmtBytes(n: number): string {
+  if (n >= 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`;
+  if (n >= 1024) return `${Math.round(n / 1024)} KB`;
+  return `${n} B`;
+}
+
+// --- SVG analysis overlay ---------------------------------------------------
+//
+// PROTOTYPE. When a fresh SVG is loaded we run the two potentially-slow server
+// passes (complexity analysis + instruction planning) behind a blocking modal
+// so the user gets a clear picture of the file's complexity — and a way to
+// bail — instead of the old silently-blocking "Analyzing…"/"Preparing paths…".
+
+type AnalysisPhase = "analyzing" | "planning" | "done" | "error";
+
+// Instant, client-side read of the raw markup — available the moment the file
+// loads, with zero server round-trip. This is the "tell them immediately"
+// signal: a big file shows big numbers here before the slow passes even start.
+type SvgProfile = { bytes: number; elements: number };
+
+type AnalysisState = {
+  phase: AnalysisPhase;
+  profile: SvgProfile | null;
+  stats: OptimizeStats | null;
+  // Total vertices across all planned polylines — the strongest single signal
+  // of how much work the machine (and this app's preview) has to chew through.
+  vertexCount: number | null;
+  error?: string;
+};
+
+// Cheap, synchronous profile of the raw SVG text. `elements` counts the drawing
+// primitives (each becomes one or more strokes); it's a rough proxy for
+// complexity we can show before the server flattens anything.
+function svgProfile(svg: string): SvgProfile {
+  const bytes = new Blob([svg]).size;
+  const elements = (svg.match(/<(path|polyline|polygon|line|circle|ellipse|rect)\b/gi) || []).length;
+  return { bytes, elements };
+}
+
+// Thresholds above which we warn immediately that a file is heavy. Rough
+// prototype guesses — tune against real files.
+const LARGE_BYTES = 3 * 1024 * 1024; // 3 MB
+const LARGE_ELEMENTS = 15_000;
+
+// One unified complexity verdict, on a 0–4 severity scale. We derive severity
+// from TWO signals and take the worse of the two:
+//   • geometry — total planned vertices (machine-independent path density)
+//   • time     — how long our own analysis took (a real-world heaviness proxy
+//                that also catches files slow for reasons vertex count misses)
+// so the badge reflects the most conservative read. Thresholds and copy are
+// rough prototype values — tune against real files/machines.
+const VERDICTS = [
+  { label: "Light", cls: "low" },
+  { label: "Moderate", cls: "medium" },
+  { label: "Heavy", cls: "high" },
+  { label: "Very heavy", cls: "very-high" },
+  { label: "Possibly too complex to plot", cls: "very-high" },
+] as const;
+
+function vertexSeverity(vertices: number): number {
+  if (vertices < 5_000) return 0;
+  if (vertices < 50_000) return 1;
+  if (vertices < 200_000) return 2;
+  return 3;
+}
+
+function timeSeverity(seconds: number): number {
+  if (seconds < 5) return 0;
+  if (seconds < 10) return 1;
+  if (seconds < 20) return 2;
+  if (seconds < 30) return 3;
+  return 4;
+}
+
+// Combined verdict once both signals are available (i.e. analysis is done).
+function complexityVerdict(vertices: number, seconds: number): { label: string; cls: string } {
+  return VERDICTS[Math.max(vertexSeverity(vertices), timeSeverity(seconds))];
+}
+
+function AnalysisOverlay({
+  analysis, elapsedMs, optimizePaths, onCancel, onContinue,
+}: {
+  analysis: AnalysisState;
+  elapsedMs: number;
+  optimizePaths: boolean;
+  onCancel: () => void;
+  onContinue: () => void;
+}) {
+  const { phase, profile, stats, vertexCount, error } = analysis;
+  const running = phase === "analyzing" || phase === "planning";
+
+  const travelMm = stats ? (optimizePaths ? stats.optimizedTravel : stats.originalTravel) : 0;
+  const strokes = stats ? (optimizePaths ? stats.optimizedCount : stats.originalCount) : null;
+
+  // Immediate heaviness warning, driven entirely by the instant profile so it
+  // shows before the server passes finish (or even start).
+  const isLarge = !!profile && (profile.bytes >= LARGE_BYTES || profile.elements >= LARGE_ELEMENTS);
+
+  // Live "still working" readout on the active step; frozen at the total once
+  // done so the user can see how long the analysis took.
+  const secs = (elapsedMs / 1000).toFixed(1);
+  // Single unified verdict, computed once both signals are in (at done).
+  const verdict = phase === "done" && vertexCount != null
+    ? complexityVerdict(vertexCount, elapsedMs / 1000)
+    : null;
+
+  return (
+    <Modal open onClose={onCancel} dismissable={false}>
+      <div className="analysis-header">
+        <h2 className="modal-title">Analyzing SVG</h2>
+        {phase === "done" && <span className="analysis-result-time">Analyzed in {secs}s</span>}
+      </div>
+      {phase === "error" ? (
+        <>
+          <p className="modal-text">Couldn't analyze this SVG.</p>
+          {profile && (
+            <p className="analysis-profile-line">
+              {fmtBytes(profile.bytes)} · {fmtCount(profile.elements)} elements
+            </p>
+          )}
+          {error && <p className="analysis-error">{error}</p>}
+          <div className="modal-actions">
+            <button className="danger" onClick={onCancel}>Remove SVG</button>
+          </div>
+        </>
+      ) : (
+        <>
+          {isLarge && running && (
+            <p className="analysis-warn">
+              ⚠ Large file — this may take a while to analyze, and could plot
+              slowly or overwhelm the plotter. You can cancel any time.
+            </p>
+          )}
+
+          {/* Step checklist + progress bar are only relevant while working;
+              once done we collapse to just the verdict + metrics. */}
+          {running && (
+            <>
+              <ol className="analysis-steps">
+                <li className={phase === "analyzing" ? "active" : "done"}>
+                  {phase === "analyzing" ? "◔" : "✓"} Analyzing complexity
+                  {phase === "analyzing" && <span className="analysis-elapsed">{secs}s</span>}
+                </li>
+                <li className={phase === "planning" ? "active" : "pending"}>
+                  {phase === "planning" ? "◔" : "○"} Building instructions
+                  {phase === "planning" && <span className="analysis-elapsed">{secs}s</span>}
+                </li>
+              </ol>
+
+              <div className="progress-bar analysis-bar indeterminate">
+                <div />
+              </div>
+            </>
+          )}
+
+          {verdict && (
+            <p className="analysis-result">
+              <span className="analysis-result-label">Complexity</span>
+              <span className={`complexity-badge ${verdict.cls}`}>{verdict.label}</span>
+            </p>
+          )}
+
+          <div className="analysis-metrics opt-stats">
+            {/* Instant, client-side — populated the moment the overlay opens. */}
+            <div className="opt-row">
+              <span>File size</span>
+              <span>{profile ? fmtBytes(profile.bytes) : "…"}</span>
+            </div>
+            <div className="opt-row">
+              <span>Elements</span>
+              <span>{profile ? fmtCount(profile.elements) : "…"}</span>
+            </div>
+            {/* Server-computed — fill in as each pass completes. */}
+            <div className="opt-row">
+              <span>Strokes</span>
+              <span>{strokes != null ? fmtCount(strokes) : "…"}</span>
+            </div>
+            <div className="opt-row">
+              <span>Points</span>
+              <span>{vertexCount != null ? fmtCount(vertexCount) : "calculating…"}</span>
+            </div>
+            <div className="opt-row">
+              <span>Draw distance</span>
+              <span>{stats ? fmtMm(stats.drawDistance) : "…"}</span>
+            </div>
+            <div className="opt-row">
+              <span>Pen-up travel</span>
+              <span>{stats ? fmtMm(travelMm) : "…"}</span>
+            </div>
+          </div>
+
+          <div className="modal-actions">
+            {running ? (
+              <button className="danger" onClick={onCancel}>Cancel</button>
+            ) : (
+              <button onClick={onContinue}>Continue</button>
+            )}
+          </div>
+        </>
+      )}
+    </Modal>
+  );
+}
+
 function OptimizeSummary({ stats }: { stats: OptimizeStats }) {
   const {
     originalCount, optimizedCount, merged,
@@ -623,6 +835,22 @@ export default function App() {
 
   const [optimizeStats, setOptimizeStats] = useState<OptimizeStats | null>(null);
   const [optimizeLoading, setOptimizeLoading] = useState(false);
+
+  // SVG analysis overlay (prototype). Non-null while the blocking analysis modal
+  // is showing for a freshly loaded file. `analysisActiveRef` mirrors the
+  // "still running" state imperatively so the debounced optimize/plan effects
+  // can bail out and not duplicate the work the overlay pipeline is already
+  // doing. `loadToken` increments on every genuine new-file load to (re)trigger
+  // the pipeline; `cancelAnalysisRef` lets Cancel abort the in-flight pipeline.
+  const [analysis, setAnalysis] = useState<AnalysisState | null>(null);
+  const [loadToken, setLoadToken] = useState(0);
+  const analysisActiveRef = useRef(false);
+  const cancelAnalysisRef = useRef<(() => void) | null>(null);
+  // Wall-clock start of the current analysis + a ~10fps elapsed tick, so the
+  // overlay can show a live "still working" seconds counter and never look
+  // frozen on a slow file.
+  const analysisStartMs = useRef<number>(0);
+  const [analysisElapsedMs, setAnalysisElapsedMs] = useState(0);
 
   const [svgTree, setSvgTree] = useState<SvgTreeNode[]>(() => settings.parsed ? buildSvgTree(settings.parsed.text) : []);
   const [expandedKeys, setExpandedKeys] = useState<Set<string>>(new Set());
@@ -757,6 +985,12 @@ export default function App() {
     // A calibration pattern overrides the displayed SVG, so loading a real one
     // clears it — otherwise the new SVG would be hidden behind the pattern.
     setTestPattern("none");
+
+    // Kick off the analysis overlay. Flip the ref synchronously (before the
+    // render's effects run) so the debounced optimize/plan effects skip this
+    // load and leave the work to the overlay pipeline.
+    analysisActiveRef.current = true;
+    setLoadToken((t) => t + 1);
   }, [pageW, pageH]);
 
   const rotate90 = useCallback(() => {
@@ -903,6 +1137,9 @@ export default function App() {
       setOptimizeLoading(false);
       return;
     }
+    // The analysis overlay pipeline owns the initial optimize pass for a fresh
+    // load; skip here so we don't run it twice.
+    if (analysisActiveRef.current) return;
     let cancelled = false;
     setOptimizeLoading(true);
     const handle = setTimeout(() => {
@@ -1057,6 +1294,9 @@ export default function App() {
       setProgress(null);
       return;
     }
+    // The analysis overlay pipeline owns the initial plan pass for a fresh load
+    // (and populates plotPolylines itself); skip here to avoid a duplicate run.
+    if (analysisActiveRef.current) return;
     let cancelled = false;
     setPlanLoading(true);
     const handle = setTimeout(() => {
@@ -1071,6 +1311,79 @@ export default function App() {
     }, 250);
     return () => { cancelled = true; clearTimeout(handle); };
   }, [visibleSvg, plotOptions]);
+
+  // Analysis overlay pipeline. Runs once per new-file load (keyed on loadToken):
+  // optimize → plan, feeding the shared optimizeStats/plotPolylines states so
+  // the sidebar and instruction list populate too. Reads the current SVG and
+  // options via refs so the effect can depend only on the load token.
+  const visibleSvgRef = useRef(visibleSvg);
+  visibleSvgRef.current = visibleSvg;
+  const plotOptionsRef = useRef(plotOptions);
+  plotOptionsRef.current = plotOptions;
+  useEffect(() => {
+    if (loadToken === 0) return;
+    const svg = visibleSvgRef.current;
+    if (!svg) { analysisActiveRef.current = false; return; }
+    let cancelled = false;
+    cancelAnalysisRef.current = () => { cancelled = true; };
+    // Instant client-side profile — shown immediately so a heavy file announces
+    // itself before either server pass runs. Start the elapsed clock too.
+    const profile = svgProfile(svg);
+    analysisStartMs.current = Date.now();
+    setAnalysisElapsedMs(0);
+    setAnalysis({ phase: "analyzing", profile, stats: null, vertexCount: null });
+    (async () => {
+      try {
+        const { stats } = await api.optimize(svg);
+        if (cancelled) return;
+        setOptimizeStats(stats);
+        setOptimizeLoading(false);
+        setAnalysis({ phase: "planning", profile, stats, vertexCount: null });
+        const { polylines } = await api.plan(svg, plotOptionsRef.current);
+        if (cancelled) return;
+        setPlotPolylines(polylines);
+        setPlanLoading(false);
+        const vertexCount = polylines.reduce((n, p) => n + p.length, 0);
+        // Freeze the elapsed clock at its exact final value (the ~10fps ticker
+        // could otherwise leave it up to 100ms short).
+        setAnalysisElapsedMs(Date.now() - analysisStartMs.current);
+        setAnalysis({ phase: "done", profile, stats, vertexCount });
+      } catch (e) {
+        if (cancelled) return;
+        analysisActiveRef.current = false;
+        setAnalysisElapsedMs(Date.now() - analysisStartMs.current);
+        setAnalysis({ phase: "error", profile, stats: null, vertexCount: null, error: (e as Error).message });
+      }
+    })();
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loadToken]);
+
+  // Tick the analysis elapsed clock at ~10fps while a pass is running, so the
+  // overlay's seconds readout keeps moving even when the server is busy.
+  const analysisRunning = analysis?.phase === "analyzing" || analysis?.phase === "planning";
+  useEffect(() => {
+    if (!analysisRunning) return;
+    const id = setInterval(() => setAnalysisElapsedMs(Date.now() - analysisStartMs.current), 100);
+    return () => clearInterval(id);
+  }, [analysisRunning]);
+
+  // Cancel mid-analysis: stop consuming the in-flight pipeline and unload the
+  // SVG. NOTE (prototype): the server request keeps running to completion; we
+  // just discard its result. Wiring an AbortSignal through the transport is a
+  // follow-up if we keep this.
+  const cancelAnalysis = () => {
+    cancelAnalysisRef.current?.();
+    analysisActiveRef.current = false;
+    setAnalysis(null);
+    clearSvg();
+  };
+
+  // Dismiss the completed overlay, keeping the loaded SVG.
+  const finishAnalysis = () => {
+    analysisActiveRef.current = false;
+    setAnalysis(null);
+  };
 
   return (
     <div className="app">
@@ -1483,6 +1796,16 @@ export default function App() {
             </>
           )}
         </div>
+
+        {analysis && (
+          <AnalysisOverlay
+            analysis={analysis}
+            elapsedMs={analysisElapsedMs}
+            optimizePaths={optimizePaths}
+            onCancel={cancelAnalysis}
+            onContinue={finishAnalysis}
+          />
+        )}
 
         <Modal
           open={originConfirmOpen}

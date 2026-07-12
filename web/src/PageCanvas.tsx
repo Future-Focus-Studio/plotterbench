@@ -27,6 +27,17 @@ interface Props {
   pageBackground?: string;
 }
 
+/** Serialize points to an SVG `points` attribute, skipping any that are null or
+ *  non-finite. A NaN coordinate on the server becomes `null` after JSON round-trip
+ *  (JSON has no NaN), so guard here to keep the preview from crashing on
+ *  degenerate geometry. */
+function pointsAttr(pts: ({ x: number; y: number } | null)[]): string {
+  return pts
+    .filter((p): p is { x: number; y: number } => !!p && Number.isFinite(p.x) && Number.isFinite(p.y))
+    .map((p) => `${p.x.toFixed(3)},${p.y.toFixed(3)}`)
+    .join(" ");
+}
+
 const PADDING = 32;
 const MIN_SIZE_MM = 1;
 /** Above this many SVG elements, the preview is rasterized to one <image>
@@ -259,8 +270,6 @@ export default function PageCanvas({
     const fullCount = showAll
       ? plotPolylines.length
       : Math.max(0, Math.min(plotPolylineIndex, plotPolylines.length));
-    const toPoints = (pts: { x: number; y: number }[]) =>
-      pts.map((p) => `${p.x.toFixed(3)},${p.y.toFixed(3)}`).join(" ");
     const strokeW = 0.5;
     const full: JSX.Element[] = [];
     for (let i = 0; i < fullCount; i++) {
@@ -269,7 +278,7 @@ export default function PageCanvas({
       full.push(
         <polyline
           key={`d-${i}`}
-          points={toPoints(pl)}
+          points={pointsAttr(pl)}
           fill="none"
           stroke="#e33"
           strokeWidth={strokeW}
@@ -286,7 +295,7 @@ export default function PageCanvas({
         partial = (
           <polyline
             key={`d-partial`}
-            points={toPoints(pl.slice(0, upto))}
+            points={pointsAttr(pl.slice(0, upto))}
             fill="none"
             stroke="#e33"
             strokeWidth={strokeW}
@@ -309,7 +318,7 @@ export default function PageCanvas({
     if (!plotPolylines || plotPolylines.length === 0) return null;
     const pl = plotPolylines[hoveredPolylineIndex];
     if (!pl || pl.length < 2) return null;
-    const points = pl.map((p) => `${p.x.toFixed(3)},${p.y.toFixed(3)}`).join(" ");
+    const points = pointsAttr(pl);
     const haloW = 1.6;
     const coreW = 0.6;
     return (

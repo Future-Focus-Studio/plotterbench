@@ -503,8 +503,14 @@ export async function flattenSvg(svgText: string, opts: FlattenOptions = {}): Pr
     // far longer than the median chord — is emitted exactly as authored.
     if (nodeVisible) {
       for (const pl of raw) {
-        if (pl.length < 2) continue;
-        polylines.push(pl.map((p) => apply(t, p)));
+        // Drop non-finite points before they reach the output. Inline shape
+        // handlers (rect/line above) build points directly from attributes, so
+        // an unsupported value like rect width="100%" coerces to NaN; a NaN
+        // coordinate JSON-serializes to null on the way to the client (crashing
+        // the preview) and would emit a garbage move to the device.
+        const clean = pl.filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y));
+        if (clean.length < 2) continue;
+        polylines.push(clean.map((p) => apply(t, p)));
       }
     }
 

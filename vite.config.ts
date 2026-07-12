@@ -13,7 +13,7 @@ export default defineConfig({
     },
   },
   server: {
-    port: 49173,
+    port: 27465,
     strictPort: true,
     proxy: {
       // 127.0.0.1, not "localhost": the server binds IPv4 loopback, and Node's

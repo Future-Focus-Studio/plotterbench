@@ -78,10 +78,12 @@ describe("Plotter.setPositionHere", () => {
   });
 });
 
-// End-to-end: prove the resume mechanic composes. The server recomputes segment
-// N's start with the SAME planPolylines pipeline the plot loop uses, declares the
-// pen there, then plots from N. The resumed strokes must land in the exact same
-// machine frame as a full plot — no global offset — which is the whole point.
+// End-to-end: prove the resume mechanic composes. The server recomputes the END
+// of segment N-1 (the last inked point, where the operator lines the pen up) with
+// the SAME planPolylines pipeline the plot loop uses, declares the pen there, then
+// plots from N. The plot's first move is the pen-up travel to N's start, so the
+// resumed strokes must land in the exact same machine frame as a full plot — no
+// global offset — which is the whole point.
 describe("resume-from-pin (setPositionHere + plot(startPolylineIndex))", () => {
   const drawTargets = (cmds: string[]): string[] => {
     const out: string[] = [];
@@ -105,7 +107,10 @@ describe("resume-from-pin (setPositionHere + plot(startPolylineIndex))", () => {
     };
     const o = opts({ flipX: false, flipY: false, svgUnitsToMm: 1, offsetXMm: 0, offsetYMm: 0 });
     const N = 1;
-    const start = planPolylines(flat, o)[N][0];
+    const planned = planPolylines(flat, o);
+    const start = planned[N][0];
+    // The operator lines the pen up over the END of the previous segment (N-1).
+    const prevEnd = planned[N - 1][planned[N - 1].length - 1];
 
     // Full plot from the origin.
     const dFull = new DrawCoreDriver();
@@ -114,12 +119,12 @@ describe("resume-from-pin (setPositionHere + plot(startPolylineIndex))", () => {
     await new Plotter(dFull).plot(flat, o);
     await dFull.close();
 
-    // Resume from N after declaring the pen at segment N's start.
+    // Resume from N after declaring the pen at segment N-1's end.
     const dRes = new DrawCoreDriver();
     const capRes = attachCapture(dRes, DRAWCORE_FW);
     await dRes.open("virtual");
     const pRes = new Plotter(dRes);
-    await pRes.setPositionHere(start.x, start.y, o);
+    await pRes.setPositionHere(prevEnd.x, prevEnd.y, o);
     await pRes.plot(flat, { ...o, startPolylineIndex: N });
     await dRes.close();
 

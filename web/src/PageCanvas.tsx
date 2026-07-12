@@ -21,6 +21,8 @@ interface Props {
   plotPhase?: "preparing" | "drawing" | "paused" | "done" | "error" | "cancelled" | null;
   /** When set, renders this polyline in a distinctive highlight on top of the overlay. */
   hoveredPolylineIndex?: number | null;
+  /** When set, renders the pinned start-point polyline + a marker at its start. */
+  pinnedPolylineIndex?: number | null;
   /** When true, override all SVG styling to render every element as thin black lines. */
   thinLinePreview?: boolean;
   /** Background color of the page rect — visual only, never plotted. */
@@ -75,6 +77,7 @@ export default function PageCanvas({
   plotSegmentIndex = 0,
   plotPhase,
   hoveredPolylineIndex = null,
+  pinnedPolylineIndex = null,
   thinLinePreview = true,
   pageBackground = "white",
 }: Props) {
@@ -344,6 +347,38 @@ export default function PageCanvas({
     );
   })();
 
+  const pinnedOverlay = (() => {
+    if (pinnedPolylineIndex == null) return null;
+    if (!plotPolylines || plotPolylines.length === 0) return null;
+    const pl = plotPolylines[pinnedPolylineIndex];
+    if (!pl || pl.length < 2) return null;
+    // The marker sits on the point the operator physically lines the pen up over:
+    // the END of the previous segment (the last inked point), or — resuming from
+    // the first stroke — this stroke's own start. The cyan highlight stays on the
+    // pinned segment itself, so it's clear which stroke resumes.
+    const prev = pinnedPolylineIndex > 0 ? plotPolylines[pinnedPolylineIndex - 1] : null;
+    const marker = prev && prev.length ? prev[prev.length - 1] : pl[0];
+    if (!marker || !Number.isFinite(marker.x) || !Number.isFinite(marker.y)) return null;
+    const points = pointsAttr(pl);
+    // A ~4mm marker ring at that point, so the operator can see where to
+    // physically line the pen up before confirming a resume.
+    const r = Math.max(1.5, HANDLE_PX / (scale || 1));
+    return (
+      <g style={{ pointerEvents: "none" }}>
+        <polyline
+          points={points}
+          fill="none"
+          stroke="#35c5e6"
+          strokeWidth={0.8}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        <circle cx={marker.x} cy={marker.y} r={r} fill="none" stroke="#35c5e6" strokeWidth={0.5} />
+        <circle cx={marker.x} cy={marker.y} r={0.6} fill="#35c5e6" />
+      </g>
+    );
+  })();
+
   const cornerPoints: Record<Corner, { x: number; y: number; cursor: string }> = {
     nw: { x: offsetXMm,                 y: offsetYMm,                 cursor: "nwse-resize" },
     ne: { x: offsetXMm + svgWidthMm,    y: offsetYMm,                 cursor: "nesw-resize" },
@@ -368,6 +403,7 @@ export default function PageCanvas({
             style={{ pointerEvents: "none" }}
           />
           {plotOverlay}
+          {pinnedOverlay}
           {hoverOverlay}
           {svg && (
             <>

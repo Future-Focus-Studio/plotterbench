@@ -10,10 +10,12 @@ interface Props {
   drawing: boolean;
   hoveredIndex: number | null;
   onHover: (i: number | null) => void;
-  /** Re-issue the plot starting from this index. */
-  onRewind: (i: number) => void;
-  /** Disable click-to-rewind (e.g. mid-plot or not connected). */
-  rewindDisabled: boolean;
+  /** The pinned start-point index (persistent selection), or null when none. */
+  pinnedIndex: number | null;
+  /** Toggle the pinned start point on the clicked row (pin, or clear if same). */
+  onPin: (i: number) => void;
+  /** Disable pinning (e.g. mid-plot, not connected, or no SVG loaded). */
+  pinDisabled: boolean;
 }
 
 const ROW_H = 26;
@@ -36,8 +38,9 @@ export default function InstructionList({
   drawing,
   hoveredIndex,
   onHover,
-  onRewind,
-  rewindDisabled,
+  pinnedIndex,
+  onPin,
+  pinDisabled,
 }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = useState(0);
@@ -83,15 +86,22 @@ export default function InstructionList({
         i === currentIndex && drawing ? "drawing" :
         "pending";
       const isHover = hoveredIndex === i;
-      const cls = `instr-row instr-${status}${isHover ? " instr-hover" : ""}`;
+      const isPinned = pinnedIndex === i;
+      const cls = `instr-row instr-${status}${isHover ? " instr-hover" : ""}${isPinned ? " instr-pinned" : ""}`;
       rows.push(
         <div
           key={i}
           className={cls}
           style={{ top: i * ROW_H, height: ROW_H }}
           onMouseEnter={() => onHover(i)}
-          onClick={() => { if (!rewindDisabled) onRewind(i); }}
-          title={rewindDisabled ? `#${i + 1}` : `Plot from #${i + 1}`}
+          onClick={() => { if (!pinDisabled) onPin(i); }}
+          title={
+            pinDisabled
+              ? `#${i + 1}`
+              : isPinned
+                ? `Start point pinned here — click to clear`
+                : `Pin as plot start point (#${i + 1})`
+          }
         >
           <span className="instr-status-dot" />
           <span className="instr-num">#{i + 1}</span>

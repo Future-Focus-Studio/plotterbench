@@ -431,6 +431,20 @@ button + button { margin-left: 6px; }
 }
 .instr-row.instr-hover { outline: 1px solid #ffd84a; outline-offset: -1px; }
 
+/* Pinned start point: a persistent, distinct highlight (cyan, so it never reads
+   as the yellow hover/drawing state). This is the row the next plot resumes from. */
+.instr-row.instr-pinned {
+  background: #16323a;
+  color: #7fdfff;
+  outline: 1px solid #35c5e6;
+  outline-offset: -1px;
+}
+.instr-row.instr-pinned .instr-num { color: #7fdfff; }
+.instr-row.instr-pinned .instr-status-dot {
+  background: #35c5e6;
+  box-shadow: 0 0 6px rgba(53, 197, 230, 0.7);
+}
+
 /* Modal (native <dialog>). Padding lives on .modal-body so backdrop clicks
    land on the dialog element itself (see Modal.tsx). */
 dialog.modal {

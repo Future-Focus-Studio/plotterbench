@@ -244,13 +244,17 @@ app.post("/api/set-origin", async (_req, res) => {
   }
 });
 
-// Resume-from-pin: establish the coordinate frame at the START of polyline N
-// instead of the top-left origin. The operator has physically lined the pen up
-// over segment N's start, and confirms that here; we recompute N's start
-// coordinate from the SAME flatten → plan pipeline the plot uses (so it matches
-// the plot loop exactly), then declare the pen to be at that page point. Begin
-// plot then runs with startPolylineIndex = N and continues from there, without
-// homing or re-zeroing. `options.startPolylineIndex` selects N (0-based).
+// Resume-from-pin: establish the coordinate frame so a plot can continue from
+// polyline N instead of the top-left origin. The operator lines the pen up over
+// the END of the PREVIOUS segment (N-1) — the last point already inked on the
+// paper, so there's something visible to align to — and confirms that here. We
+// recompute that point from the SAME flatten → plan pipeline the plot uses (so
+// it matches the plot loop exactly) and declare the pen to be there. Begin plot
+// then runs with startPolylineIndex = N: its first move is the pen-up travel to
+// N's start, exactly the inter-stroke travel of an uninterrupted plot, so the
+// resumed strokes register with what's on the paper — no homing or re-zeroing.
+// For N = 0 there is no previous stroke, so we fall back to segment 0's own
+// start. `options.startPolylineIndex` selects N (0-based).
 app.post("/api/set-origin-at", async (req, res) => {
   const svg = parseOrReject(res, SvgFieldSchema, req.body?.svg);
   if (svg === undefined) return;
@@ -261,16 +265,19 @@ app.post("/api/set-origin-at", async (req, res) => {
   try {
     const flat = await flattenSvg(svg, { mmPerUnit: opts.svgUnitsToMm });
     // Same pipeline the plot loop uses (transform → optimize → reverse → clamp),
-    // so polylines[N][0] is exactly the point the plot will pen-down at.
+    // so polyline endpoints match exactly what the plot will pen-down at.
     const polylines = planPolylines(flat, opts);
     const count = polylines.length;
     if (count === 0) return res.status(400).json({ error: "nothing to plot" });
     const idx = Math.max(0, Math.min(opts.startPolylineIndex | 0, count - 1));
-    const start = polylines[idx]?.[0];
-    if (!start) return res.status(400).json({ error: "segment has no start point" });
-    await plotter.setPositionHere(start.x, start.y, opts);
+    // Align the pen over the last inked point before segment idx — the END of
+    // segment idx-1 — or, when resuming from the very first stroke, its own start.
+    const prev = idx > 0 ? polylines[idx - 1] : undefined;
+    const ref = prev && prev.length > 0 ? prev[prev.length - 1] : polylines[idx]?.[0];
+    if (!ref) return res.status(400).json({ error: "segment has no reference point" });
+    await plotter.setPositionHere(ref.x, ref.y, opts);
     originEstablished = true;
-    res.json({ ok: true, index: idx, x: start.x, y: start.y });
+    res.json({ ok: true, index: idx, x: ref.x, y: ref.y });
   } catch (err) {
     res.status(500).json({ error: (err as Error).message });
   }

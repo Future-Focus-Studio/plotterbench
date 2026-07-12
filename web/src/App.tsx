@@ -870,6 +870,11 @@ export default function App() {
   // Pre-plot origin confirmation gate (see the "Begin plot" modal below).
   const [originConfirmOpen, setOriginConfirmOpen] = useState(false);
   const [originConfirmed, setOriginConfirmed] = useState(false);
+  // Resume-from-pin: the instruction the user has pinned as the plot start point,
+  // or null for a normal top-left-origin plot. Session/SVG-scoped (not persisted);
+  // cleared whenever the instruction list is re-planned or a plot ends, so a stale
+  // index can't point into a re-planned list.
+  const [pinnedStartIndex, setPinnedStartIndex] = useState<number | null>(null);
   const [dragHover, setDragHover] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -931,6 +936,9 @@ export default function App() {
         // phase, computed once here so it isn't up to a second stale.
         if (ev.phase === "done" || ev.phase === "error" || ev.phase === "cancelled") {
           if (plotStartMs.current) setElapsedMs(Date.now() - plotStartMs.current);
+          // The pinned start point was consumed (or the plot ended); clear it so
+          // the next plot defaults back to the top-left origin.
+          setPinnedStartIndex(null);
         }
       } else if (ev.type === "plot-start") {
         setPlotPolylines(ev.polylines);
@@ -1288,6 +1296,10 @@ export default function App() {
   plotInProgressRef.current = plotting || paused;
   useEffect(() => {
     if (plotInProgressRef.current) return;
+    // Any material change (SVG or plot options) re-plans the instruction list and
+    // would invalidate a pinned index, so drop the pin here. Completion clears it
+    // separately (in the WS handler).
+    setPinnedStartIndex(null);
     if (!visibleSvg) {
       setPlotPolylines(null);
       setPlanLoading(false);
@@ -1384,6 +1396,13 @@ export default function App() {
     analysisActiveRef.current = false;
     setAnalysis(null);
   };
+
+  // Resume-from-pin derived state. A pin (any index) routes the Plot button
+  // through the "place the pen over segment #N" flow instead of the top-left
+  // origin flow; with no pin, the normal origin flow is unchanged. pinIndex is a
+  // non-null convenience for the JSX arithmetic below.
+  const hasPin = pinnedStartIndex != null;
+  const pinIndex = pinnedStartIndex ?? 0;
 
   return (
     <div className="app">
@@ -1673,6 +1692,7 @@ export default function App() {
           plotSegmentIndex={progress?.segmentIndex ?? 0}
           plotPhase={progress?.phase ?? null}
           hoveredPolylineIndex={hoveredPolyline}
+          pinnedPolylineIndex={pinnedStartIndex}
           thinLinePreview={previewThinLines}
           pageBackground={pageBackground}
         />
@@ -1757,8 +1777,9 @@ export default function App() {
             drawing={plotting || paused}
             hoveredIndex={hoveredPolyline}
             onHover={setHoveredPolyline}
-            onRewind={(i) => plot(i)}
-            rewindDisabled={!conn.connected || !displayParsed || plotting || paused}
+            pinnedIndex={pinnedStartIndex}
+            onPin={(i) => setPinnedStartIndex((prev) => (prev === i ? null : i))}
+            pinDisabled={!conn.connected || !displayParsed || plotActive}
           />
         </div>
         </div>
@@ -1782,7 +1803,7 @@ export default function App() {
               onClick={() => { setOriginConfirmed(false); setOriginConfirmOpen(true); }}
               disabled={!conn.connected || !displayParsed}
             >
-              Plot
+              {hasPin ? `Resume from #${pinIndex + 1}` : "Plot"}
             </button>
           ) : paused ? (
             <>
@@ -1810,35 +1831,53 @@ export default function App() {
         <Modal
           open={originConfirmOpen}
           onClose={() => setOriginConfirmOpen(false)}
-          title="Set origin before plotting"
+          title={hasPin ? "Resume from a start point" : "Set origin before plotting"}
         >
-          <p className="modal-text">
-            Move the pen to the <strong>top-left corner (0,0)</strong> of your
-            page and confirm it's positioned there. The plot starts from this
-            point.
-          </p>
+          {hasPin ? (
+            <p className="modal-text">
+              Place the pen over the <strong>circled point</strong> (the end of
+              the last drawn stroke), then confirm.
+            </p>
+          ) : (
+            <p className="modal-text">
+              Move the pen to the <strong>top-left corner (0,0)</strong> of your
+              page and confirm it's positioned there. The plot starts from this
+              point.
+            </p>
+          )}
           {originConfirmed && (
-            <p className="modal-origin-set">✓ Origin set at the current position.</p>
+            <p className="modal-origin-set">
+              {hasPin
+                ? `✓ Start point set at segment #${pinIndex + 1}.`
+                : "✓ Origin set at the current position."}
+            </p>
           )}
           <div className="modal-actions">
             <button
               className="secondary"
               onClick={async () => {
                 try {
-                  await api.setOrigin();
-                  setOriginConfirmed(true);
-                  setStatus({ msg: "Origin set at current position", kind: "ok" });
+                  if (hasPin) {
+                    if (!visibleSvg) throw new Error("No visible content to plot");
+                    const r = await api.setStartPoint(visibleSvg, { ...plotOptions, startPolylineIndex: pinIndex });
+                    setOriginConfirmed(true);
+                    setStatus({ msg: `Start point set at segment #${(r.index ?? pinIndex) + 1}`, kind: "ok" });
+                  } else {
+                    await api.setOrigin();
+                    setOriginConfirmed(true);
+                    setStatus({ msg: "Origin set at current position", kind: "ok" });
+                  }
                 } catch (e) {
                   setStatus({ msg: (e as Error).message, kind: "error" });
                 }
               }}
             >
-              Set origin here
+              {hasPin ? "Confirm start point" : "Set origin here"}
             </button>
             <button
               disabled={!originConfirmed}
-              title={originConfirmed ? undefined : "Set the origin first"}
-              onClick={() => { setOriginConfirmOpen(false); plot(0); }}
+              title={originConfirmed ? undefined : (hasPin ? "Set the start point first" : "Set the origin first")}
+              onClick={() => { setOriginConfirmOpen(false); plot(hasPin ? pinIndex : 0); }}
             >
               Begin plot
             </button>

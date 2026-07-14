@@ -128,3 +128,84 @@ export type WsEvent =
       polylines: { x: number; y: number }[][];
       startIndex: number;
     };
+
+// ---------------------------------------------------------------------------
+// Plotfiles (durable setups + active-plot state). See docs/tasks/47..52.
+// These types are the on-disk contract shared by the OSS server's store module
+// (server/src/store) and the sibling Electron app, so they live here with the
+// rest of the cross-boundary types. Kept dependency-free; the matching runtime
+// validators are in shared/schema.ts.
+// ---------------------------------------------------------------------------
+
+/** A 2-D point in page millimetres. Structurally identical to svg.ts's Point. */
+export type Point = { x: number; y: number };
+
+/**
+ * Version stamped into every plotfile and the state file. Bump when the on-disk
+ * shape changes so a future load can migrate rather than mis-parse.
+ */
+export const PLOTFILE_FORMAT_VERSION = 1;
+
+/**
+ * A saved plot "document": the source SVG, the settings, and the baked page-mm
+ * instruction list derived from them. Self-contained, so a single setup file is
+ * also the unit of export/share. `baked` is the output of `planPolylines` —
+ * transform → optimize → reverse → clamp, matching what the plot loop draws
+ * (subdivision is applied per-segment at plot time and is deliberately not
+ * baked in). `contentHash` is a stable hash over `svg + options` used to skip
+ * re-baking when nothing relevant changed.
+ */
+export interface PlotSetup {
+  formatVersion: number;
+  id: string;
+  name: string;
+  sourceFilename: string;
+  createdAt: string; // ISO 8601
+  updatedAt: string; // ISO 8601
+  svg: string;
+  options: PlotOptions;
+  baked: Point[][];
+  contentHash: string;
+}
+
+/** Lightweight setup listing (no svg/baked payload) for a browser UI. */
+export interface PlotSetupSummary {
+  id: string;
+  name: string;
+  sourceFilename: string;
+  createdAt: string;
+  updatedAt: string;
+  /** Number of baked polylines (strokes) — cheap to surface, useful in a list. */
+  polylineCount: number;
+  /** Page dimensions so a thumbnail can set its viewBox without fetching baked. */
+  pageWidthMm: number;
+  pageHeightMm: number;
+}
+
+export type ActivePlotStatus = "drawing" | "paused" | "done" | "cancelled" | "error";
+
+/**
+ * The single plot the server is currently driving (or last drove). It snapshots
+ * the setup's `options` + `baked` at run-start, so editing or deleting the
+ * underlying setup can never shift stroke indices under a plot in flight. The
+ * in-memory copy is the source of truth; this shape is what gets persisted to
+ * state.json as the durable backup that survives a process restart/crash.
+ */
+export interface ActivePlot {
+  setupId: string;
+  options: PlotOptions;
+  baked: Point[][];
+  status: ActivePlotStatus;
+  /** Index of the next polyline to draw — the resume anchor. */
+  nextIndex: number;
+  /** Page-mm point the pen should be re-aligned over to resume, or null. */
+  referencePoint: Point | null;
+  startedAt: string;
+  updatedAt: string;
+}
+
+/** Contents of the singleton state.json. */
+export interface ActivePlotState {
+  formatVersion: number;
+  activePlot: ActivePlot | null;
+}

@@ -76,3 +76,86 @@ export const ConnectSchema = z.object({
 export const PenSchema = z.object({
   state: z.enum(["up", "down"]),
 });
+
+// ---------------------------------------------------------------------------
+// Plotfiles validation (see shared/types.ts and docs/tasks/48).
+// Every setup/state file is validated on read, so a corrupt or hand-edited file
+// is rejected rather than silently feeding bad geometry to the motors. Array
+// bounds are deliberately generous — a real plot never approaches them; they
+// only stop pathological/garbage files. The nested options reuse
+// PlotOptionsSchema so setups inherit the same hardware-safety bounds.
+// ---------------------------------------------------------------------------
+
+/** Cap on baked geometry, generous enough to never reject a legitimate plot. */
+const MAX_POLYLINES = 1_000_000;
+const MAX_POINTS_PER_POLYLINE = 5_000_000;
+
+const PointSchema = z.object({ x: z.number().finite(), y: z.number().finite() });
+const PolylineSchema = z.array(PointSchema).max(MAX_POINTS_PER_POLYLINE);
+const BakedSchema = z.array(PolylineSchema).max(MAX_POLYLINES);
+
+export const PlotSetupSchema = z.object({
+  formatVersion: z.number().int(),
+  id: z.string().min(1),
+  name: z.string(),
+  sourceFilename: z.string(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  svg: SvgFieldSchema,
+  options: PlotOptionsSchema,
+  baked: BakedSchema,
+  contentHash: z.string(),
+});
+
+/**
+ * Header-only view of a setup for listing: validates the metadata but treats
+ * `baked` shallowly (array-of-arrays, contents unchecked) so listing many large
+ * setups doesn't deep-validate millions of points. `passthrough` ignores the
+ * heavy svg/options/full-baked fields we don't need for a summary.
+ */
+export const PlotSetupHeaderSchema = z
+  .object({
+    formatVersion: z.number().int(),
+    id: z.string().min(1),
+    name: z.string(),
+    sourceFilename: z.string(),
+    createdAt: z.string(),
+    updatedAt: z.string(),
+    // Options is small and flat, so deep-validating it per listing is cheap and
+    // gives the summary typed access to the page dimensions for thumbnails.
+    options: PlotOptionsSchema,
+    baked: z.array(z.array(z.unknown())),
+  })
+  .passthrough();
+
+/** Body for POST /api/setups (create). */
+export const SetupCreateSchema = z.object({
+  name: z.string().min(1).max(200),
+  sourceFilename: z.string().max(500).optional(),
+  svg: SvgFieldSchema,
+  options: PlotOptionsBodySchema,
+});
+
+/** Body for PATCH /api/setups/:id (rename / re-save). All fields optional. */
+export const SetupUpdateSchema = z.object({
+  name: z.string().min(1).max(200).optional(),
+  sourceFilename: z.string().max(500).optional(),
+  svg: SvgFieldSchema.optional(),
+  options: PlotOptionsBodySchema.optional(),
+});
+
+export const ActivePlotSchema = z.object({
+  setupId: z.string().min(1),
+  options: PlotOptionsSchema,
+  baked: BakedSchema,
+  status: z.enum(["drawing", "paused", "done", "cancelled", "error"]),
+  nextIndex: z.number().int().min(0),
+  referencePoint: PointSchema.nullable(),
+  startedAt: z.string(),
+  updatedAt: z.string(),
+});
+
+export const ActivePlotStateSchema = z.object({
+  formatVersion: z.number().int(),
+  activePlot: ActivePlotSchema.nullable(),
+});

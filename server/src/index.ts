@@ -17,8 +17,23 @@ import {
   parsePlotOptions,
   PenSchema,
   PlotOptionsBodySchema,
+  SetupCreateSchema,
+  SetupUpdateSchema,
   SvgFieldSchema,
 } from "../../shared/schema.js";
+import { ActivePlot, PlotOptions, Point, PLOTFILE_FORMAT_VERSION } from "../../shared/types.js";
+import {
+  createSetup,
+  deleteSetup,
+  duplicateSetup,
+  listSetups,
+  readSetup,
+  readState,
+  saveScratchSetup,
+  updateSetup,
+  writeState,
+} from "./store/index.js";
+import { advanceActivePlot, referencePointFor } from "./active-plot.js";
 
 const PORT = parseInt(process.env.PORT || "49787", 10);
 // Bind to loopback only by default. This server has no auth and /api/plot
@@ -64,6 +79,18 @@ let currentVersion: string | null = null;
 // preserves the origin the user set instead of silently re-zeroing to wherever
 // the pen happens to be sitting.
 let originEstablished = false;
+
+// The single plot the server is currently driving, or null. The in-memory copy
+// is the source of truth — a UI reload / WS-drop is answered from here — and it
+// is mirrored to state.json as the durable backup that survives a process
+// restart/crash. It snapshots the setup's options + baked geometry at start, so
+// editing/deleting the underlying setup can't shift stroke indices mid-plot.
+// See docs/tasks/49. (Recovering a persisted activePlot on startup is Phase D.)
+let activePlot: ActivePlot | null = null;
+// Synchronous reservation held from passing the /api/plot guard until plot()
+// has flipped `running` true. Closes the TOCTOU window across the `await` that
+// bakes the scratch setup, so two racing requests can't both start / clobber.
+let plotStarting = false;
 
 /**
  * Make `driver`/`plotter` use the driver class that matches `port` (falling
@@ -112,6 +139,118 @@ function broadcast(msg: unknown) {
 /** Surface an out-of-band message in the client's status area. */
 function notify(level: "info" | "warn", message: string) {
   broadcast({ type: "notice", level, message });
+}
+
+// ---------- Active-plot durability ----------
+// state.json is written atomically as the durable backup of `activePlot`. Dense
+// drawing progress is throttled; meaningful transitions (start/pause/terminal)
+// force an immediate write so a resume never loses a pause point.
+const STATE_WRITE_THROTTLE_MS = 1000;
+let lastStateWrite = 0;
+let stateWriteChain: Promise<void> = Promise.resolve();
+
+/** Queue a serialized, atomic write of the current activePlot to state.json.
+ *  Chained (order-preserving) and snapshotted so overlapping progress ticks
+ *  can't write a half-mutated object. Skips deep re-validation on the hot path
+ *  — `activePlot` is built from already-validated setup data. */
+function persistActivePlot() {
+  const snapshot: ActivePlot | null = activePlot ? { ...activePlot } : null;
+  stateWriteChain = stateWriteChain
+    .then(() => writeState({ formatVersion: PLOTFILE_FORMAT_VERSION, activePlot: snapshot }, { validate: false }))
+    .catch((err) => console.log(`[plot] state write failed: ${(err as Error).message}`));
+}
+
+/** Fold a plot-progress event into `activePlot` and persist (throttled). */
+function applyProgress(p: PlotProgress) {
+  const before = activePlot;
+  activePlot = advanceActivePlot(activePlot, p, new Date().toISOString());
+  // Persist immediately on any meaningful transition (start/pause/error and the
+  // terminal clear); throttle only the dense stream of drawing ticks.
+  const terminalClear = before !== null && activePlot === null;
+  const now = Date.now();
+  if (terminalClear || p.phase !== "drawing" || now - lastStateWrite >= STATE_WRITE_THROTTLE_MS) {
+    lastStateWrite = now;
+    persistActivePlot();
+  }
+}
+
+/**
+ * Establish the active-plot snapshot and start drawing `baked`. Shared by the
+ * fresh-plot route (/api/plot) and the recovered-plot resume (/api/resume-plot)
+ * so both wire progress persistence + broadcasts identically. Does not send an
+ * HTTP response — the caller owns that.
+ */
+function beginPlot(baked: Point[][], plotOpts: PlotOptions, setupId: string) {
+  const count = baked.length;
+  const startIndex = Math.max(0, Math.min(plotOpts.startPolylineIndex | 0, count));
+  const now = new Date().toISOString();
+  activePlot = {
+    setupId,
+    options: plotOpts,
+    baked,
+    status: "drawing",
+    nextIndex: startIndex,
+    referencePoint: referencePointFor(baked, startIndex),
+    startedAt: now,
+    updatedAt: now,
+  };
+  persistActivePlot();
+
+  const onProgress = (p: PlotProgress) => {
+    if (p.phase !== "drawing") console.log(`[plot] phase=${p.phase} ${p.polylineIndex}/${p.polylineCount}${p.message ? ` msg=${p.message}` : ""}`);
+    applyProgress(p);
+    broadcast({ type: "progress", ...p });
+  };
+  const onStart = (polylines: { x: number; y: number }[][], startIdx: number) =>
+    broadcast({ type: "plot-start", polylines, startIndex: startIdx });
+  plotter.plot(baked, plotOpts, onProgress, onStart).catch((err) => {
+    console.log(`[plot] failed: ${(err as Error).message}`);
+    broadcast({ type: "progress", phase: "error", message: (err as Error).message });
+  });
+}
+
+/**
+ * On startup, recover an interrupted plot from state.json. A plot that was
+ * drawing/paused when the process died (crash, or a `tsx watch` reload mid-plot)
+ * survives as a durable record; load it into memory as *paused/resumable* so a
+ * reconnecting UI can offer Resume/Cancel. Never auto-starts motion — the
+ * hardware isn't where it was, so resuming requires an explicit operator align.
+ */
+async function recoverActivePlot() {
+  try {
+    const { activePlot: ap } = await readState();
+    if (!ap) return;
+    if (ap.status === "drawing" || ap.status === "paused") {
+      activePlot = {
+        ...ap,
+        status: "paused",
+        referencePoint: ap.referencePoint ?? referencePointFor(ap.baked, ap.nextIndex),
+      };
+      persistActivePlot();
+      console.log(`[recover] resumable plot: setup=${ap.setupId} nextIndex=${ap.nextIndex}/${ap.baked.length}`);
+    } else if (ap.status === "error") {
+      activePlot = ap; // keep the failure visible; the UI can Cancel to clear it
+    }
+  } catch (err) {
+    console.log(`[recover] failed: ${(err as Error).message}`);
+  }
+}
+
+/** Lightweight activePlot view for /api/status (no heavy `baked` payload). */
+function activePlotSummary() {
+  if (!activePlot) return null;
+  return {
+    setupId: activePlot.setupId,
+    status: activePlot.status,
+    nextIndex: activePlot.nextIndex,
+    paused: plotter.isPaused(),
+    // True when the plot is NOT live in this process (recovered from state.json
+    // after a restart): the UI must Resume via a fresh, align-then-plot flow
+    // rather than the in-process /api/resume unblock.
+    resumable: activePlot.status !== "error" && !plotter.isRunning(),
+    polylineCount: activePlot.baked.length,
+    referencePoint: activePlot.referencePoint,
+  };
 }
 
 /**
@@ -256,11 +395,32 @@ app.post("/api/set-origin", async (_req, res) => {
 // For N = 0 there is no previous stroke, so we fall back to segment 0's own
 // start. `options.startPolylineIndex` selects N (0-based).
 app.post("/api/set-origin-at", async (req, res) => {
+  if (!driver.isOpen()) return res.status(400).json({ error: "not connected" });
+
+  // Resume-align path: when a recovered plot exists (paused/resumable, not live
+  // in this process), align to ITS baked reference point directly — no re-plan
+  // from the SVG. This is the determinism win: the alignment target comes from
+  // the exact geometry the plot will draw, immune to any flatten/optimize change.
+  if (activePlot && !plotter.isRunning()) {
+    const idx = activePlot.nextIndex;
+    const ref = referencePointFor(activePlot.baked, idx);
+    if (!ref) return res.status(400).json({ error: "no reference point for the active plot" });
+    try {
+      await plotter.setPositionHere(ref.x, ref.y, activePlot.options);
+      activePlot.referencePoint = ref;
+      originEstablished = true;
+      return res.json({ ok: true, index: idx, x: ref.x, y: ref.y });
+    } catch (err) {
+      return res.status(500).json({ error: (err as Error).message });
+    }
+  }
+
+  // Pin-before-plot path (no active plot): re-plan the posted svg+options and
+  // align to the selected start index.
   const svg = parseOrReject(res, SvgFieldSchema, req.body?.svg);
   if (svg === undefined) return;
   const opts = parseOrReject(res, PlotOptionsBodySchema, req.body?.options);
   if (!opts) return;
-  if (!driver.isOpen()) return res.status(400).json({ error: "not connected" });
   if (plotter.isRunning()) return res.status(409).json({ error: "already plotting" });
   try {
     const flat = await flattenSvg(svg, { mmPerUnit: opts.svgUnitsToMm });
@@ -270,10 +430,7 @@ app.post("/api/set-origin-at", async (req, res) => {
     const count = polylines.length;
     if (count === 0) return res.status(400).json({ error: "nothing to plot" });
     const idx = Math.max(0, Math.min(opts.startPolylineIndex | 0, count - 1));
-    // Align the pen over the last inked point before segment idx — the END of
-    // segment idx-1 — or, when resuming from the very first stroke, its own start.
-    const prev = idx > 0 ? polylines[idx - 1] : undefined;
-    const ref = prev && prev.length > 0 ? prev[prev.length - 1] : polylines[idx]?.[0];
+    const ref = referencePointFor(polylines, idx);
     if (!ref) return res.status(400).json({ error: "segment has no reference point" });
     await plotter.setPositionHere(ref.x, ref.y, opts);
     originEstablished = true;
@@ -332,47 +489,70 @@ app.post("/api/plot", async (req, res) => {
   console.log(
     `[plot] request: svgBytes=${req.body?.svg?.length ?? 0} connected=${driver.isOpen()} plotting=${plotter.isRunning()}`
   );
-  const svg = parseOrReject(res, SvgFieldSchema, req.body?.svg);
-  if (svg === undefined) {
-    console.log(`[plot] rejected: invalid svg`);
-    return;
-  }
+  const setupId = typeof req.body?.setupId === "string" ? req.body.setupId : undefined;
   const opts = parseOrReject(res, PlotOptionsBodySchema, req.body?.options);
   if (!opts) {
     console.log(`[plot] rejected: invalid options`);
     return;
   }
+  // svg is required for an ad-hoc plot; with a setupId the geometry comes from
+  // the stored setup, so svg may be omitted.
+  let svg: string | undefined;
+  if (!setupId) {
+    svg = parseOrReject(res, SvgFieldSchema, req.body?.svg);
+    if (svg === undefined) {
+      console.log(`[plot] rejected: invalid svg`);
+      return;
+    }
+  }
   if (!driver.isOpen()) {
     console.log(`[plot] rejected: not connected`);
     return res.status(400).json({ error: "not connected" });
   }
-  if (plotter.isRunning()) {
+  if (plotter.isRunning() || plotStarting) {
     console.log(`[plot] rejected: already plotting`);
     return res.status(409).json({ error: "already plotting" });
   }
+  plotStarting = true;
 
   try {
-    const flat = await flattenSvg(svg, { mmPerUnit: opts.svgUnitsToMm });
-    console.log(
-      `[plot] starting: polylines=${flat.polylines.length} viewBox=${JSON.stringify(flat.viewBox)} mmPerUnit=${opts.svgUnitsToMm} offset=(${opts.offsetXMm},${opts.offsetYMm}) page=(${opts.pageWidthMm}x${opts.pageHeightMm}) flip=(${opts.flipX},${opts.flipY}) swap=${opts.swapXY}`
-    );
-    if (flat.polylines.length === 0) {
+    // Resolve the setup and the options its baked geometry belongs to. Loading
+    // an existing setup uses its own stored options (the baked was computed with
+    // them); an ad-hoc plot bakes+saves the scratch setup from the posted
+    // svg+options. Either way the plot references a real plotfile.
+    let setup;
+    let plotOpts;
+    if (setupId) {
+      try {
+        setup = await readSetup(setupId);
+      } catch {
+        return res.status(404).json({ error: "setup not found" });
+      }
+      plotOpts = setup.options;
+    } else {
+      setup = await saveScratchSetup({
+        name: "Untitled plot",
+        sourceFilename: typeof req.body?.sourceFilename === "string" ? req.body.sourceFilename : "",
+        svg: svg!,
+        options: opts,
+      });
+      plotOpts = opts;
+    }
+
+    const count = setup.baked.length;
+    console.log(`[plot] starting: setup=${setup.id} polylines=${count} startIndex=${Math.min(plotOpts.startPolylineIndex | 0, count)}`);
+    if (count === 0) {
       console.log(`[plot] warning: SVG flattened to 0 polylines — nothing to draw`);
     }
-    res.json({ started: true, polylineCount: flat.polylines.length });
-    const onProgress = (p: PlotProgress) => {
-      if (p.phase !== "drawing") console.log(`[plot] phase=${p.phase} ${p.polylineIndex}/${p.polylineCount}${p.message ? ` msg=${p.message}` : ""}`);
-      broadcast({ type: "progress", ...p });
-    };
-    const onStart = (polylines: { x: number; y: number }[][], startIndex: number) =>
-      broadcast({ type: "plot-start", polylines, startIndex });
-    plotter.plot(flat, opts, onProgress, onStart).catch((err) => {
-      console.log(`[plot] failed: ${(err as Error).message}`);
-      broadcast({ type: "progress", phase: "error", message: (err as Error).message });
-    });
+    res.json({ started: true, polylineCount: count, setupId: setup.id });
+    // beginPlot establishes the durable snapshot and flips `running` true
+    // synchronously, so the reservation can drop right after (in finally).
+    beginPlot(setup.baked, plotOpts, setup.id);
   } catch (err) {
-    console.log(`[plot] flatten failed: ${(err as Error).message}`);
-    res.status(500).json({ error: (err as Error).message });
+    console.log(`[plot] failed to start: ${(err as Error).message}`);
+    if (!res.headersSent) res.status(500).json({ error: (err as Error).message });
+  } finally {
+    plotStarting = false;
   }
 });
 
@@ -404,7 +584,9 @@ app.post("/api/plot-test", async (_req, res) => {
   };
   const onStart = (polylines: { x: number; y: number }[][], startIndex: number) =>
     broadcast({ type: "plot-start", polylines, startIndex });
-  plotter.plot(flat, opts, onProgress, onStart).catch((err) => {
+  // Test plots are a motion smoke-test, not a user plot — deliberately excluded
+  // from the durable activePlot. plot() takes pre-planned polylines now.
+  plotter.plot(planPolylines(flat, opts), opts, onProgress, onStart).catch((err) => {
     console.log(`[plot-test] failed: ${(err as Error).message}`);
     broadcast({ type: "progress", phase: "error", message: (err as Error).message });
   });
@@ -412,6 +594,13 @@ app.post("/api/plot-test", async (_req, res) => {
 
 app.post("/api/cancel", (_req, res) => {
   plotter.cancel();
+  // A live plot clears itself via the "cancelled" progress event. A RECOVERED
+  // plot isn't running, so cancel() is a no-op there — clear the durable record
+  // directly so the lock can't linger.
+  if (activePlot && !plotter.isRunning()) {
+    activePlot = null;
+    persistActivePlot();
+  }
   res.json({ ok: true });
 });
 
@@ -425,8 +614,110 @@ app.post("/api/resume", (_req, res) => {
   res.json({ ok: true });
 });
 
+// Resume a RECOVERED plot — one loaded from state.json after a restart, not live
+// in this process. Starts a fresh plot of the snapshot's baked geometry from
+// nextIndex. The operator must have re-aligned the pen first (via set-origin-at,
+// which for an active plot uses the snapshot's reference point). A live pause
+// uses /api/resume instead (it just unblocks the parked plot).
+app.post("/api/resume-plot", (_req, res) => {
+  if (!driver.isOpen()) return res.status(400).json({ error: "not connected" });
+  if (plotter.isRunning() || plotStarting) return res.status(409).json({ error: "already plotting" });
+  if (!activePlot) return res.status(400).json({ error: "no plot to resume" });
+  plotStarting = true;
+  try {
+    const ap = activePlot;
+    const plotOpts: PlotOptions = { ...ap.options, startPolylineIndex: ap.nextIndex };
+    console.log(`[resume-plot] setup=${ap.setupId} from ${ap.nextIndex}/${ap.baked.length}`);
+    res.json({ started: true, polylineCount: ap.baked.length, setupId: ap.setupId, startIndex: ap.nextIndex });
+    beginPlot(ap.baked, plotOpts, ap.setupId);
+  } finally {
+    plotStarting = false;
+  }
+});
+
 app.get("/api/status", (_req, res) => {
-  res.json({ connected: driver.isOpen(), plotting: plotter.isRunning(), ...driverMeta() });
+  res.json({
+    connected: driver.isOpen(),
+    plotting: plotter.isRunning(),
+    activePlot: activePlotSummary(),
+    ...driverMeta(),
+  });
+});
+
+// Full active-plot snapshot, including the `baked` instruction list, so a
+// reloaded client can redraw the plot/progress overlay from the server's
+// authoritative copy. Kept off /api/status (which is polled) to avoid shipping
+// the heavy geometry on every poll — the client fetches this once on reconnect.
+app.get("/api/active-plot", (_req, res) => {
+  res.json({ activePlot });
+});
+
+// ---------- Setups (plotfile) CRUD ----------
+// REST over the Phase A store. The scratch setup is hidden from listings by the
+// store; these routes let the UI save/load/manage named setups.
+
+app.get("/api/setups", async (_req, res) => {
+  try {
+    res.json({ setups: await listSetups() });
+  } catch (err) {
+    res.status(500).json({ error: (err as Error).message });
+  }
+});
+
+app.get("/api/setups/:id", async (req, res) => {
+  try {
+    res.json(await readSetup(req.params.id));
+  } catch {
+    res.status(404).json({ error: "setup not found" });
+  }
+});
+
+// Just the geometry + page size for a thumbnail — keeps the svg off the wire.
+app.get("/api/setups/:id/baked", async (req, res) => {
+  try {
+    const s = await readSetup(req.params.id);
+    res.json({ baked: s.baked, pageWidthMm: s.options.pageWidthMm, pageHeightMm: s.options.pageHeightMm });
+  } catch {
+    res.status(404).json({ error: "setup not found" });
+  }
+});
+
+app.post("/api/setups", async (req, res) => {
+  const body = parseOrReject(res, SetupCreateSchema, req.body);
+  if (!body) return;
+  try {
+    res.json(await createSetup(body));
+  } catch (err) {
+    res.status(500).json({ error: (err as Error).message });
+  }
+});
+
+app.patch("/api/setups/:id", async (req, res) => {
+  const body = parseOrReject(res, SetupUpdateSchema, req.body);
+  if (!body) return;
+  try {
+    res.json(await updateSetup(req.params.id, body));
+  } catch {
+    // updateSetup reads the existing file first; a missing/corrupt one throws.
+    res.status(404).json({ error: "setup not found" });
+  }
+});
+
+app.post("/api/setups/:id/duplicate", async (req, res) => {
+  try {
+    res.json(await duplicateSetup(req.params.id));
+  } catch {
+    res.status(404).json({ error: "setup not found" });
+  }
+});
+
+app.delete("/api/setups/:id", async (req, res) => {
+  try {
+    await deleteSetup(req.params.id);
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ error: (err as Error).message });
+  }
 });
 
 if (IS_PROD) {
@@ -506,6 +797,8 @@ setInterval(tryAutoConnect, 5000);
 server.listen(PORT, HOST, () => {
   console.log(`Plotter server listening on http://${HOST}:${PORT}`);
   if (!IS_PROD) console.log(`Dev UI: http://localhost:49173`);
+  // Recover an interrupted plot from state.json (resumable, not auto-started).
+  recoverActivePlot();
   // Kick off the first attempt right away — don't wait 5s.
   tryAutoConnect();
 });

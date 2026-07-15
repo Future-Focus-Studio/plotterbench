@@ -8,7 +8,7 @@
 // `PROTOCOLS` is the matrix the golden/re-render tests iterate. Each entry pairs
 // a driver class with the firmware version its virtual device reports.
 
-import { Plotter } from "../plotter.js";
+import { Plotter, planPolylines } from "../plotter.js";
 import { FlattenResult } from "../svg.js";
 import { PlotOptions } from "../../../shared/types.js";
 import { PlotterDriver } from "../drivers/types.js";
@@ -78,7 +78,9 @@ export async function capturePlot(
   await driver.open("virtual");
   try {
     const plotter = new Plotter(driver);
-    await plotter.plot(flat, opts);
+    // plot() now takes pre-planned page-mm polylines; plan here so the captured
+    // command stream is identical to when plot() planned internally.
+    await plotter.plot(planPolylines(flat, opts), opts);
   } finally {
     await driver.close();
   }

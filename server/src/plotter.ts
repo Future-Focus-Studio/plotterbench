@@ -167,24 +167,25 @@ export class Plotter {
     this.currentFeedMmPerMin = null;
   }
 
-  async plot(flat: FlattenResult, opts: PlotOptions, onProgress?: ProgressCb, onStart?: StartCb): Promise<void> {
+  /**
+   * Draw `baked` — page-mm polylines already run through the planPolylines
+   * pipeline (transform → optimize → reverse → clamp). The caller owns planning
+   * and, for a real plot, snapshots this exact `baked` into the durable
+   * active-plot state, so the plot draws precisely the instruction list it was
+   * handed — no re-planning here. Per-segment subdivision by maxSegmentMm is
+   * still applied in the loop below.
+   */
+  async plot(baked: Polyline[], opts: PlotOptions, onProgress?: ProgressCb, onStart?: StartCb): Promise<void> {
     if (this.running) throw new Error("Plot already in progress");
     this.running = true;
     this.cancelling = false;
     try {
-      let polylines = transformPolylines(flat.polylines, opts);
-      if (opts.optimizePaths) {
-        polylines = optimizePolylines(polylines).polylines;
-      }
-      if (opts.reversePaths) {
-        // Full time-reversal of the plot: reverse the list AND reverse each
-        // polyline's internal point order.
-        polylines = polylines.map((pl) => [...pl].reverse()).reverse();
-      }
+      const polylines = baked;
       const count = polylines.length;
       const startIndex = Math.max(0, Math.min(opts.startPolylineIndex | 0, count));
 
-      onStart?.(polylines.map((pl) => pl.map((p) => clampToPage(p, opts))), startIndex);
+      // `baked` is already clamped by planPolylines, so it can be broadcast as-is.
+      onStart?.(polylines, startIndex);
 
       onProgress?.({
         phase: "preparing",

@@ -116,7 +116,7 @@ describe("resume-from-pin (setPositionHere + plot(startPolylineIndex))", () => {
     const dFull = new DrawCoreDriver();
     const capFull = attachCapture(dFull, DRAWCORE_FW);
     await dFull.open("virtual");
-    await new Plotter(dFull).plot(flat, o);
+    await new Plotter(dFull).plot(planned, o);
     await dFull.close();
 
     // Resume from N after declaring the pen at segment N-1's end.
@@ -125,7 +125,7 @@ describe("resume-from-pin (setPositionHere + plot(startPolylineIndex))", () => {
     await dRes.open("virtual");
     const pRes = new Plotter(dRes);
     await pRes.setPositionHere(prevEnd.x, prevEnd.y, o);
-    await pRes.plot(flat, { ...o, startPolylineIndex: N });
+    await pRes.plot(planned, { ...o, startPolylineIndex: N });
     await dRes.close();
 
     const full = drawTargets(capFull.commands);

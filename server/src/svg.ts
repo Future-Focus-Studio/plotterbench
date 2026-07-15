@@ -72,6 +72,139 @@ export function parseTransform(str: string | undefined): Matrix {
   return m;
 }
 
+export interface ViewBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** Parse a `viewBox` attribute; null unless it holds 4 finite numbers. */
+export function parseViewBox(str: string | undefined): ViewBox | null {
+  if (!str) return null;
+  const parts = str.trim().split(/[\s,]+/).map((n) => parseFloat(n));
+  if (parts.length !== 4 || !parts.every((n) => Number.isFinite(n))) return null;
+  return { x: parts[0], y: parts[1], width: parts[2], height: parts[3] };
+}
+
+/**
+ * Parse an SVG length attribute to user units. A percentage resolves against
+ * `pct` (the relevant parent-viewport dimension); parseFloat alone would read
+ * "50%" as 50 user units and bake a wrong scale. Returns null when absent or
+ * unusable.
+ */
+function parseLength(str: string | undefined, pct: number | null = null): number | null {
+  if (str === undefined) return null;
+  const s = str.trim();
+  if (!s) return null;
+  const n = parseFloat(s);
+  if (!Number.isFinite(n)) return null;
+  if (!s.endsWith("%")) return n;
+  return pct === null ? null : (n / 100) * pct;
+}
+
+/** The valid `preserveAspectRatio` align keywords (SVG 2 §8.9). */
+const PRESERVE_ASPECT_ALIGNS = new Set([
+  "none",
+  "xMinYMin", "xMidYMin", "xMaxYMin",
+  "xMinYMid", "xMidYMid", "xMaxYMid",
+  "xMinYMax", "xMidYMax", "xMaxYMax",
+]);
+
+/** Size of a viewport in the user units of the space it is expressed in. */
+export interface ViewportSize {
+  width: number;
+  height: number;
+}
+
+export interface ViewportOptions {
+  /**
+   * The viewport this element sits in. Resolves percentage lengths and supplies
+   * the 100% default for a missing width/height.
+   */
+  parent: ViewportSize;
+  /** width/height from a <use>, which override the target's own (SVG 1.1 §5.6). */
+  width?: number | null;
+  height?: number | null;
+  /** Whether the element's own x/y attributes position the viewport. */
+  includeXY?: boolean;
+}
+
+/**
+ * Resolve an element that introduces a viewport — a nested <svg>, or an
+ * <svg>/<symbol> rendered through <use>. Returns the CTM mapping its viewBox
+ * user-space onto its viewport rect per SVG 1.1 §7.7 (translate(x, y) → viewBox
+ * scale → preserveAspectRatio alignment), plus the viewport its children see.
+ *
+ * Validated against a browser's getScreenCTM() for meet/slice/none, the
+ * xMid/xMax/YMid/YMax alignments, viewBox origin offsets, and percentage sizes
+ * — the raster preview (web/src/PageCanvas.tsx) is the reference here, since
+ * matching it is what makes the plot match what the operator sees.
+ *
+ * The ROOT <svg> is deliberately not passed here: its viewBox is consumed
+ * downstream by the page-fit stage (planPolylines), so baking it in as well
+ * would double-apply it.
+ */
+export function resolveViewport(
+  node: INode,
+  opts: ViewportOptions,
+): { matrix: Matrix; viewport: ViewportSize } {
+  const a = node.attributes || {};
+  const parent = opts.parent;
+  const includeXY = opts.includeXY ?? true;
+  const x = includeXY ? parseLength(a.x, parent.width) ?? 0 : 0;
+  const y = includeXY ? parseLength(a.y, parent.height) ?? 0 : 0;
+
+  // Absent width/height default to 100% of the parent viewport; a <use>'s own
+  // width/height take precedence over the target's.
+  const w = opts.width ?? parseLength(a.width, parent.width) ?? parent.width;
+  const h = opts.height ?? parseLength(a.height, parent.height) ?? parent.height;
+
+  const vb = parseViewBox(a.viewBox);
+  // No viewBox → no new user-space scale; children are offset by the viewport
+  // origin and see this element's own viewport size.
+  if (!vb || vb.width <= 0 || vb.height <= 0) {
+    return { matrix: [1, 0, 0, 1, x, y], viewport: { width: w, height: h } };
+  }
+
+  // A viewBox redefines the user space children are measured in, so it — not
+  // the viewport rect — is what their percentages resolve against.
+  const viewport: ViewportSize = { width: vb.width, height: vb.height };
+
+  // A degenerate viewport rect yields no scale; keep the origin offset only.
+  if (!(w > 0) || !(h > 0)) {
+    return { matrix: [1, 0, 0, 1, x - vb.x, y - vb.y], viewport };
+  }
+
+  // An unrecognised align — including SVG 1.1's "defer", which SVG 2 dropped —
+  // makes the whole value invalid and falls back to the "xMidYMid meet"
+  // default. Verified: Chrome renders `preserveAspectRatio="defer none"` on a
+  // nested <svg> as xMidYMid meet, not as none.
+  const par = (a.preserveAspectRatio || "").trim().split(/\s+/);
+  const align = PRESERVE_ASPECT_ALIGNS.has(par[0]) ? par[0] : "xMidYMid";
+  const slice = align === par[0] && par[1] === "slice";
+
+  let sx = w / vb.width;
+  let sy = h / vb.height;
+  if (align !== "none") {
+    // Uniform scale: "meet" fits the whole viewBox inside the viewport,
+    // "slice" covers the viewport and overflows.
+    sx = sy = slice ? Math.max(sx, sy) : Math.min(sx, sy);
+  }
+
+  let tx = x - vb.x * sx;
+  let ty = y - vb.y * sy;
+  if (align !== "none") {
+    // Distribute the leftover (meet) or overflow (slice) per the alignment.
+    if (align.includes("xMid")) tx += (w - vb.width * sx) / 2;
+    else if (align.includes("xMax")) tx += w - vb.width * sx;
+    if (align.includes("YMid")) ty += (h - vb.height * sy) / 2;
+    else if (align.includes("YMax")) ty += h - vb.height * sy;
+  }
+
+  return { matrix: [sx, 0, 0, sy, tx, ty], viewport };
+}
+
 function samplePath(d: string, tolerance: number): Polyline {
   const props = new svgPathProperties(d);
   const total = props.getTotalLength();
@@ -415,12 +548,9 @@ export async function flattenSvg(svgText: string, opts: FlattenOptions = {}): Pr
   const root = await parse(svgText);
 
   let viewBox = { x: 0, y: 0, width: 100, height: 100 };
-  const vb = root.attributes.viewBox;
-  if (vb) {
-    const parts = vb.split(/[\s,]+/).map((n) => parseFloat(n));
-    if (parts.length === 4 && parts.every((n) => !Number.isNaN(n))) {
-      viewBox = { x: parts[0], y: parts[1], width: parts[2], height: parts[3] };
-    }
+  const rootVb = parseViewBox(root.attributes.viewBox);
+  if (rootVb) {
+    viewBox = rootVb;
   } else if (root.attributes.width && root.attributes.height) {
     viewBox = {
       x: 0,
@@ -446,7 +576,13 @@ export async function flattenSvg(svgText: string, opts: FlattenOptions = {}): Pr
   // forever (real documents nest only a handful deep).
   const MAX_USE_DEPTH = 16;
 
-  const visit = (node: INode, parentTransform: Matrix, visible: boolean, useDepth: number) => {
+  const visit = (
+    node: INode,
+    parentTransform: Matrix,
+    visible: boolean,
+    useDepth: number,
+    viewport: ViewportSize,
+  ) => {
     const tag = node.name?.toLowerCase();
     // Skip non-rendering containers AND all their descendants. Otherwise the
     // flattener will plot shapes defined inside <defs>, <clipPath>, etc.
@@ -461,10 +597,23 @@ export async function flattenSvg(svgText: string, opts: FlattenOptions = {}): Pr
     const nodeVisible =
       vis === "hidden" || vis === "collapse" ? false : vis === "visible" ? true : visible;
 
-    const t = multiply(parentTransform, parseTransform(node.attributes?.transform));
+    let t = multiply(parentTransform, parseTransform(node.attributes?.transform));
+
+    // A NON-root <svg> establishes a new viewport: its x/y, viewBox and
+    // preserveAspectRatio map its children's user-space into a rect of the
+    // parent's space. Without this the tiles of a composited/tiled SVG all
+    // collapse into their raw inner coordinates in one corner of the page.
+    // The root's viewBox is handled downstream by the page-fit stage, so it
+    // must not be composed here.
+    let childViewport = viewport;
+    if (tag === "svg" && node !== root) {
+      const vp = resolveViewport(node, { parent: viewport });
+      t = multiply(t, vp.matrix);
+      childViewport = vp.viewport;
+    }
 
     if (tag === "use") {
-      expandUse(node, t, nodeVisible, useDepth);
+      expandUse(node, t, nodeVisible, useDepth, viewport);
       return;
     }
 
@@ -514,11 +663,17 @@ export async function flattenSvg(svgText: string, opts: FlattenOptions = {}): Pr
       }
     }
 
-    for (const child of node.children || []) visit(child, t, nodeVisible, useDepth);
+    for (const child of node.children || []) visit(child, t, nodeVisible, useDepth, childViewport);
   };
 
   // Render a <use> by drawing its referenced element as if cloned in place.
-  const expandUse = (node: INode, baseTransform: Matrix, visible: boolean, useDepth: number) => {
+  const expandUse = (
+    node: INode,
+    baseTransform: Matrix,
+    visible: boolean,
+    useDepth: number,
+    viewport: ViewportSize,
+  ) => {
     if (useDepth >= MAX_USE_DEPTH) return;
     const href = node.attributes?.href ?? node.attributes?.["xlink:href"];
     if (!href || !href.startsWith("#")) return;
@@ -526,19 +681,33 @@ export async function flattenSvg(svgText: string, opts: FlattenOptions = {}): Pr
     if (!target) return;
 
     // x/y on <use> are an extra translation applied after the use's transform.
-    const x = parseFloat(node.attributes?.x ?? "") || 0;
-    const y = parseFloat(node.attributes?.y ?? "") || 0;
+    const x = parseLength(node.attributes?.x, viewport.width) ?? 0;
+    const y = parseLength(node.attributes?.y, viewport.height) ?? 0;
     const t = x || y ? multiply(baseTransform, [1, 0, 0, 1, x, y] as Matrix) : baseTransform;
 
     const targetTag = target.name?.toLowerCase();
     if (targetTag === "symbol" || targetTag === "svg") {
       // <symbol>/<svg> never render on their own, but a <use> renders content.
-      for (const child of target.children || []) visit(child, t, visible, useDepth + 1);
+      // Both establish a viewport, so the target's own viewBox has to be mapped
+      // here — visit() only does that for an <svg> it reaches by traversal, and
+      // we hand it the target's children rather than the target itself.
+      // width/height on the <use> override the target's own (SVG 1.1 §5.6); a
+      // <symbol> takes no x/y, whereas a referenced <svg> keeps its own.
+      const vp = resolveViewport(target, {
+        parent: viewport,
+        width: parseLength(node.attributes?.width, viewport.width),
+        height: parseLength(node.attributes?.height, viewport.height),
+        includeXY: targetTag === "svg",
+      });
+      const tt = multiply(t, vp.matrix);
+      for (const child of target.children || []) visit(child, tt, visible, useDepth + 1, vp.viewport);
     } else {
-      visit(target, t, visible, useDepth + 1);
+      visit(target, t, visible, useDepth + 1, viewport);
     }
   };
 
-  visit(root, IDENTITY, true, 0);
+  // The root viewBox defines the user space its children are measured in, so it
+  // is the viewport their percentage lengths resolve against.
+  visit(root, IDENTITY, true, 0, { width: viewBox.width, height: viewBox.height });
   return { polylines, viewBox };
 }

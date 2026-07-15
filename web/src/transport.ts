@@ -7,7 +7,46 @@
 // (see docs/STRATEGY.md). When the Electron scaffold lands (task 14), add a
 // createIpcTransport() and return it from selectTransport().
 
-import type { OptimizeStats, PlotOptions, PortInfo, WsEvent } from "@shared/types.js";
+import type {
+  ActivePlot,
+  ActivePlotStatus,
+  OptimizeStats,
+  PlotOptions,
+  PlotSetup,
+  PlotSetupSummary,
+  Point,
+  PortInfo,
+  WsEvent,
+} from "@shared/types.js";
+
+/** Fields a client sends to create/update a setup (server bakes the rest). */
+export interface SetupInput {
+  name: string;
+  sourceFilename?: string;
+  svg: string;
+  options: PlotOptions;
+}
+export type SetupPatch = Partial<SetupInput>;
+
+/** The activePlot summary carried by /api/status (no heavy `baked` payload). */
+export interface ActivePlotInfo {
+  setupId: string;
+  status: ActivePlotStatus;
+  nextIndex: number;
+  paused: boolean;
+  /** Recovered after a restart — Resume needs align-then-resumePlot, not unblock. */
+  resumable: boolean;
+  polylineCount: number;
+  referencePoint: Point | null;
+}
+
+export interface StatusResponse {
+  connected: boolean;
+  plotting: boolean;
+  activePlot: ActivePlotInfo | null;
+  driverId?: string;
+  driverName?: string;
+}
 
 /**
  * The request/response surface the UI uses, independent of how it reaches the
@@ -33,8 +72,27 @@ export interface PlotterApi {
   cancel(): Promise<{ ok: true }>;
   pause(): Promise<{ ok: true }>;
   resume(): Promise<{ ok: true }>;
+
+  // Active-plot recovery / resume (plotfiles Phase D).
+  status(): Promise<StatusResponse>;
+  /** Full active-plot snapshot incl. `baked` — for overlay rehydration on reload. */
+  activePlot(): Promise<{ activePlot: ActivePlot | null }>;
+  /** Align the pen to the active plot's reference point (no svg needed). */
+  alignActivePlot(): Promise<{ ok: true; index: number; x: number; y: number }>;
+  /** Start a fresh plot of a recovered active plot from its nextIndex. */
+  resumePlot(): Promise<{ started: true; polylineCount: number; startIndex: number }>;
+
   optimize(svg: string): Promise<{ stats: OptimizeStats }>;
   plan(svg: string, options: PlotOptions): Promise<{ polylines: { x: number; y: number }[][] }>;
+
+  // Setups (plotfiles). Save/load/manage named plot documents.
+  listSetups(): Promise<{ setups: PlotSetupSummary[] }>;
+  getSetup(id: string): Promise<PlotSetup>;
+  getSetupBaked(id: string): Promise<{ baked: { x: number; y: number }[][]; pageWidthMm: number; pageHeightMm: number }>;
+  createSetup(body: SetupInput): Promise<PlotSetup>;
+  updateSetup(id: string, patch: SetupPatch): Promise<PlotSetup>;
+  duplicateSetup(id: string): Promise<PlotSetup>;
+  deleteSetup(id: string): Promise<{ ok: true }>;
 }
 
 /** Subscribe to server-pushed events; returns an unsubscribe function. */
@@ -84,8 +142,19 @@ export function createHttpTransport(): Transport {
     cancel: () => req("/api/cancel", { method: "POST" }),
     pause: () => req("/api/pause", { method: "POST" }),
     resume: () => req("/api/resume", { method: "POST" }),
+    status: () => req("/api/status"),
+    activePlot: () => req("/api/active-plot"),
+    alignActivePlot: () => req("/api/set-origin-at", { method: "POST", body: "{}" }),
+    resumePlot: () => req("/api/resume-plot", { method: "POST" }),
     optimize: (svg) => req("/api/optimize", { method: "POST", body: JSON.stringify({ svg }) }),
     plan: (svg, options) => req("/api/plan", { method: "POST", body: JSON.stringify({ svg, options }) }),
+    listSetups: () => req("/api/setups"),
+    getSetup: (id) => req(`/api/setups/${encodeURIComponent(id)}`),
+    getSetupBaked: (id) => req(`/api/setups/${encodeURIComponent(id)}/baked`),
+    createSetup: (body) => req("/api/setups", { method: "POST", body: JSON.stringify(body) }),
+    updateSetup: (id, patch) => req(`/api/setups/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(patch) }),
+    duplicateSetup: (id) => req(`/api/setups/${encodeURIComponent(id)}/duplicate`, { method: "POST" }),
+    deleteSetup: (id) => req(`/api/setups/${encodeURIComponent(id)}`, { method: "DELETE" }),
   };
 
   const subscribe: EventSubscribe = (onMessage) => {

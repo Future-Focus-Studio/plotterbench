@@ -225,11 +225,13 @@ button {
   background: transparent;
   color: #4cc38a;
   border: 1px solid #2a6;
-  padding: 8px 12px;
+  padding: 4px 12px;
   border-radius: 4px;
   cursor: pointer;
-  font-size: 13px;
+  font-size: 10px;
   font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
 }
 button:hover { background: rgba(255, 255, 255, 0.06); }
 button.secondary { color: #ddd; border-color: #777; }
@@ -304,6 +306,40 @@ button + button { margin-left: 6px; }
   border-radius: 4px;
 }
 .svg-remove:hover { color: #f66; }
+
+/* ---- Projects (plotfiles) ---- */
+.project-buttons { display: flex; gap: 8px; }
+.project-buttons > button { flex: 1 1 0; margin: 0; }
+.setup-empty { font-size: 13px; color: #999; margin: 0; }
+.setup-list {
+  list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px;
+  min-width: 320px; max-height: 60vh; overflow-y: auto;
+}
+.setup-row { display: flex; align-items: center; gap: 4px; }
+.setup-load {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px;
+  padding: 6px 8px; border: 1px solid #333; border-radius: 6px;
+  background: #1a1a1a; color: #ddd; cursor: pointer; text-align: left;
+}
+.setup-load:hover:not(:disabled) { border-color: #2a6; }
+.setup-thumb {
+  flex: 0 0 auto; width: 40px; height: 40px; border-radius: 4px;
+  background: #fff; color: #222; object-fit: contain;
+}
+.setup-thumb-empty { background: #222; }
+.setup-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.setup-name { font-size: 13px; color: #ddd; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.setup-subline { font-size: 11px; color: #777; }
+.setup-actions { flex: 0 0 auto; display: flex; }
+.setup-actions > button {
+  background: none; border: none; color: #888; cursor: pointer;
+  font-size: 13px; line-height: 1; padding: 4px 6px; border-radius: 4px; margin: 0;
+}
+.setup-actions > button:hover:not(:disabled) { color: #ddd; background: #2a2a2a; }
+.setup-name-input {
+  width: 100%; box-sizing: border-box; padding: 8px; font-size: 14px;
+  background: #1a1a1a; color: #eee; border: 1px solid #444; border-radius: 6px;
+}
 
 .progress-bar {
   width: 100%;

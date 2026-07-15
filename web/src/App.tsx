@@ -3,8 +3,9 @@ import InstructionList from "./InstructionList.js";
 import Modal from "./Modal.js";
 import NumberInput from "./NumberInput.js";
 import PageCanvas from "./PageCanvas.js";
+import SetupsBrowser from "./SetupsPanel.js";
 import SvgTree, { applyLayerColors, buildSvgTree, filterSvgByHidden, SvgTreeNode } from "./SvgTree.js";
-import { api, openWs, OptimizeStats, PlotOptions, PortInfo, WsEvent } from "./api.js";
+import { api, openWs, OptimizeStats, PlotOptions, PlotSetup, PlotSetupSummary, PortInfo, WsEvent } from "./api.js";
 import { DEFAULT_PLOT_OPTIONS } from "@shared/types.js";
 import { lengthToMm } from "@shared/svg-units.js";
 
@@ -877,6 +878,22 @@ export default function App() {
   const [pinnedStartIndex, setPinnedStartIndex] = useState<number | null>(null);
   const [dragHover, setDragHover] = useState(false);
 
+  // Saved setups (plotfiles) and the modals for naming (save/rename) + delete.
+  const [setups, setSetups] = useState<PlotSetupSummary[]>([]);
+  const [setupsLoading, setSetupsLoading] = useState(false);
+  const [nameModal, setNameModal] = useState<{ mode: "save" | "rename"; id?: string; value: string } | null>(null);
+  const [deleteModal, setDeleteModal] = useState<{ id: string; name: string } | null>(null);
+  const [browseOpen, setBrowseOpen] = useState(false);
+
+  // Resume of a plot recovered from the server after a reload/restart. `resumable`
+  // means the paused state came from state.json (server not actively plotting), so
+  // Resume must align-then-restart rather than unblock a live pause. `statusEpoch`
+  // bumps on every WS (re)connect to re-hydrate the in-flight UI from /api/status.
+  const [resumable, setResumable] = useState(false);
+  const [resumeAlignOpen, setResumeAlignOpen] = useState(false);
+  const [resumeAligned, setResumeAligned] = useState(false);
+  const [statusEpoch, setStatusEpoch] = useState(0);
+
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Initial loads
@@ -924,11 +941,16 @@ export default function App() {
           // in the dropdown yet. Refresh so the now-selected port is listed.
           api.ports().then((r) => setPorts(r.ports)).catch(() => {});
         }
+        // (Re)connected to the server — re-hydrate any in-flight/recovered plot.
+        setStatusEpoch((e) => e + 1);
       } else if (ev.type === "notice") {
         // Server notices are all connection/origin-on-connect feedback.
         setConnStatus({ msg: ev.message, kind: ev.level === "warn" ? "warn" : "ok" });
       } else if (ev.type === "progress") {
         setProgress(ev);
+        // A live progress event means the plot is running in-process now; any
+        // recovered/resumable state is superseded (a later pause is a live pause).
+        setResumable(false);
         if (ev.phase === "done") setStatus({ msg: "Plot complete", kind: "ok" });
         if (ev.phase === "error") setStatus({ msg: ev.message || "Error", kind: "error" });
         if (ev.phase === "cancelled") setStatus({ msg: "Cancelled", kind: "warn" });
@@ -943,6 +965,7 @@ export default function App() {
       } else if (ev.type === "plot-start") {
         setPlotPolylines(ev.polylines);
         setProgress(null);
+        setResumable(false);
         // A fresh plot restarts the timer from zero.
         plotStartMs.current = Date.now();
         setElapsedMs(0);
@@ -1186,6 +1209,163 @@ export default function App() {
     [pageW, pageH, displayOffsetX, displayOffsetY, displayParsed, displayWidthMm, drawSpeed, travelSpeed, penDownDelayMs, penUpDelayMs, penUpZ, penDownZ, penSpeedMmPerMin, penUpPercent, penDownPercent, flipX, flipY, swapXY, optimizePaths, reversePaths]
   );
 
+  // ---- Setups (plotfiles) ----
+  const refreshSetups = useCallback(async () => {
+    setSetupsLoading(true);
+    try {
+      const r = await api.listSetups();
+      setSetups(r.setups);
+    } catch (e) {
+      setStatus({ msg: (e as Error).message, kind: "error" });
+    } finally {
+      setSetupsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { refreshSetups(); }, [refreshSetups]);
+
+  // Load a saved setup back into the editor: parse its SVG and restore every plot
+  // option from the snapshot — the reverse of how `plotOptions` is derived from
+  // `settings`. lockCenter is turned off so the saved offsets aren't recentered.
+  const applySetup = (setup: PlotSetup) => {
+    const p = parseSvg(setup.svg);
+    if (!p) { setStatus({ msg: "Setup has an unparseable SVG", kind: "error" }); return; }
+    const o = setup.options;
+    const round1 = (n: number) => Math.round(n * 10) / 10;
+    setParsed(p);
+    setFileName(setup.sourceFilename || setup.name);
+    setPageW(o.pageWidthMm);
+    setPageH(o.pageHeightMm);
+    setLockCenter(false);
+    setWidthMm(round1(o.svgUnitsToMm * p.viewBoxWidth));
+    setHeightMm(round1(o.svgUnitsToMm * p.viewBoxHeight));
+    setOffsetX(o.offsetXMm);
+    setOffsetY(o.offsetYMm);
+    setDrawSpeed(o.drawSpeedMmPerSec);
+    setTravelSpeed(o.travelSpeedMmPerSec);
+    setPenUpDelayMs(o.penUpDelayMs);
+    setPenDownDelayMs(o.penDownDelayMs);
+    setPenUpZ(o.penUpZ);
+    setPenDownZ(o.penDownZ);
+    setPenSpeedMmPerMin(o.penSpeedMmPerMin);
+    setPenUpPercent(o.penUpPercent);
+    setPenDownPercent(o.penDownPercent);
+    setFlipX(o.flipX);
+    setFlipY(o.flipY);
+    setSwapXY(o.swapXY);
+    setOptimizePaths(o.optimizePaths);
+    setReversePaths(o.reversePaths);
+    setTestPattern("none");
+    setSvgTree(buildSvgTree(p.text));
+    setExpandedKeys(new Set());
+    setHiddenKeys(new Set());
+    setLayerLabels({});
+    setLayerColors({});
+    setPinnedStartIndex(null);
+    setStatus({ msg: `Loaded "${setup.name}"`, kind: "ok" });
+  };
+
+  const onLoadSetup = async (id: string) => {
+    try {
+      applySetup(await api.getSetup(id));
+    } catch (e) {
+      setStatus({ msg: (e as Error).message, kind: "error" });
+    }
+  };
+
+  const onSaveCurrent = () => {
+    if (!visibleSvg) { setStatus({ msg: "Load an SVG first", kind: "warn" }); return; }
+    setNameModal({ mode: "save", value: fileName ? fileName.replace(/\.svg$/i, "") : "Untitled" });
+  };
+
+  const onDuplicateSetup = async (id: string) => {
+    try { await api.duplicateSetup(id); await refreshSetups(); }
+    catch (e) { setStatus({ msg: (e as Error).message, kind: "error" }); }
+  };
+
+  const confirmName = async () => {
+    if (!nameModal) return;
+    const name = nameModal.value.trim();
+    if (!name) return;
+    try {
+      if (nameModal.mode === "save") {
+        if (!visibleSvg) { setStatus({ msg: "No visible content to save", kind: "warn" }); setNameModal(null); return; }
+        await api.createSetup({ name, sourceFilename: fileName, svg: visibleSvg, options: plotOptions });
+      } else {
+        await api.updateSetup(nameModal.id!, { name });
+      }
+      setNameModal(null);
+      await refreshSetups();
+    } catch (e) {
+      setStatus({ msg: (e as Error).message, kind: "error" });
+    }
+  };
+
+  const confirmDelete = async () => {
+    if (!deleteModal) return;
+    const { id } = deleteModal;
+    setDeleteModal(null);
+    try { await api.deleteSetup(id); await refreshSetups(); }
+    catch (e) { setStatus({ msg: (e as Error).message, kind: "error" }); }
+  };
+
+  // ---- In-flight / recovered plot (Phase D) ----
+  // Rebuild the plot UI from the server's authoritative state so a browser reload
+  // or a server restart mid-plot doesn't strand the plot. Synthesizes a `progress`
+  // so the existing plotting/paused UI lights up, and rehydrates the overlay from
+  // the snapshot's baked geometry.
+  const hydrateFromStatus = useCallback(async () => {
+    try {
+      const s = await api.status();
+      const ap = s.activePlot;
+      if (!ap) { setResumable(false); return; }
+      setResumable(ap.resumable);
+      // paused reports nextIndex = the NEXT stroke; show it 1-based as N drawn.
+      const polylineIndex = ap.status === "paused" ? Math.max(0, ap.nextIndex - 1) : ap.nextIndex;
+      setProgress({
+        type: "progress",
+        phase: ap.status === "error" ? "error" : ap.status === "paused" ? "paused" : "drawing",
+        polylineIndex,
+        polylineCount: ap.polylineCount,
+        segmentIndex: 0,
+        segmentCount: 0,
+      });
+      try {
+        const full = await api.activePlot();
+        if (full.activePlot?.baked?.length) setPlotPolylines(full.activePlot.baked);
+      } catch { /* overlay is best-effort */ }
+    } catch { /* status unavailable — leave UI as-is */ }
+  }, []);
+
+  useEffect(() => { hydrateFromStatus(); }, [statusEpoch, hydrateFromStatus]);
+
+  // Resume click: a recovered plot needs a physical re-align first; a live pause
+  // just unblocks the parked job.
+  const onResume = () => {
+    if (resumable) { setResumeAligned(false); setResumeAlignOpen(true); }
+    else resume();
+  };
+
+  const confirmResumeAlign = async () => {
+    try {
+      const r = await api.alignActivePlot();
+      setResumeAligned(true);
+      setStatus({ msg: `Pen aligned at stroke #${r.index + 1}`, kind: "ok" });
+    } catch (e) {
+      setStatus({ msg: (e as Error).message, kind: "error" });
+    }
+  };
+
+  const doResumePlot = async () => {
+    try {
+      await api.resumePlot();
+      setResumeAlignOpen(false);
+      setResumable(false); // the live plot-start/progress stream takes over
+    } catch (e) {
+      setStatus({ msg: (e as Error).message, kind: "error" });
+    }
+  };
+
   const refreshPorts = async () => {
     try {
       const r = await api.ports();
@@ -1239,7 +1419,19 @@ export default function App() {
   };
 
   const cancel = async () => {
-    try { await api.cancel(); } catch (e) { setStatus({ msg: (e as Error).message, kind: "error" }); }
+    try {
+      await api.cancel();
+      // A recovered plot isn't running, so /api/cancel emits no WS "cancelled"
+      // event — clear the synthesized in-flight UI directly.
+      if (resumable) {
+        setProgress(null);
+        setResumable(false);
+        setPinnedStartIndex(null);
+        setStatus({ msg: "Discarded the interrupted plot", kind: "warn" });
+      }
+    } catch (e) {
+      setStatus({ msg: (e as Error).message, kind: "error" });
+    }
   };
 
   const pause = async () => {
@@ -1445,6 +1637,23 @@ export default function App() {
           )}
         </div>
         {connStatus && <div className={`status ${connStatus.kind === "error" ? "error" : connStatus.kind === "warn" ? "warn" : ""}`}>{connStatus.msg}</div>}
+        </div>
+
+        <div className="section">
+        <h2>Project</h2>
+        <div className="project-buttons">
+          <button
+            className="secondary"
+            onClick={onSaveCurrent}
+            disabled={plotActive || !visibleSvg}
+            title={visibleSvg ? "Save the current SVG + settings as a project" : "Load an SVG first"}
+          >
+            Save
+          </button>
+          <button className="secondary" onClick={() => setBrowseOpen(true)} disabled={plotActive} title="Open a saved project">
+            Open
+          </button>
+        </div>
         </div>
 
         <div className="section">
@@ -1807,8 +2016,10 @@ export default function App() {
             </button>
           ) : paused ? (
             <>
-              <button onClick={resume}>Resume</button>
-              <button className="danger" onClick={cancel}>Cancel</button>
+              <button onClick={onResume} disabled={resumable && !conn.connected}>
+                {resumable ? "Resume…" : "Resume"}
+              </button>
+              <button className="danger" onClick={cancel}>{resumable ? "Discard" : "Cancel"}</button>
             </>
           ) : (
             <>
@@ -1883,6 +2094,71 @@ export default function App() {
             </button>
           </div>
         </Modal>
+
+        <Modal
+          open={nameModal !== null}
+          onClose={() => setNameModal(null)}
+          title={nameModal?.mode === "rename" ? "Rename setup" : "Save setup"}
+        >
+          <input
+            className="setup-name-input"
+            autoFocus
+            value={nameModal?.value ?? ""}
+            onChange={(e) => setNameModal((m) => (m ? { ...m, value: e.target.value } : m))}
+            onKeyDown={(e) => { if (e.key === "Enter") confirmName(); }}
+            placeholder="Setup name"
+          />
+          <div className="modal-actions">
+            <button className="secondary" onClick={() => setNameModal(null)}>Cancel</button>
+            <button disabled={!nameModal?.value.trim()} onClick={confirmName}>
+              {nameModal?.mode === "rename" ? "Rename" : "Save"}
+            </button>
+          </div>
+        </Modal>
+
+        <Modal open={deleteModal !== null} onClose={() => setDeleteModal(null)} title="Delete project">
+          <p className="modal-text">
+            Delete <strong>{deleteModal?.name}</strong>? This can't be undone.
+          </p>
+          <div className="modal-actions">
+            <button className="secondary" onClick={() => setDeleteModal(null)}>Cancel</button>
+            <button onClick={confirmDelete}>Delete</button>
+          </div>
+        </Modal>
+
+        <Modal open={browseOpen} onClose={() => setBrowseOpen(false)} title="Open project">
+          <SetupsBrowser
+            setups={setups}
+            loading={setupsLoading}
+            onLoad={(id) => { setBrowseOpen(false); onLoadSetup(id); }}
+            onRename={(id, currentName) => setNameModal({ mode: "rename", id, value: currentName })}
+            onDuplicate={onDuplicateSetup}
+            onDelete={(id, name) => setDeleteModal({ id, name })}
+            disabled={plotActive}
+          />
+        </Modal>
+
+        <Modal open={resumeAlignOpen} onClose={() => setResumeAlignOpen(false)} title="Resume interrupted plot">
+          <p className="modal-text">
+            This plot was interrupted at <strong>stroke {(progress?.polylineIndex ?? 0) + 1} of {progress?.polylineCount ?? 0}</strong>.
+            Place the pen over the <strong>end of the last drawn stroke</strong>, confirm the
+            alignment, then resume. The plot continues from where it left off.
+          </p>
+          {resumeAligned && <p className="modal-origin-set">✓ Pen aligned. Ready to resume.</p>}
+          <div className="modal-actions">
+            <button className="secondary" onClick={confirmResumeAlign} disabled={!conn.connected}>
+              Confirm alignment
+            </button>
+            <button
+              disabled={!resumeAligned}
+              title={resumeAligned ? undefined : "Confirm the pen alignment first"}
+              onClick={doResumePlot}
+            >
+              Resume plot
+            </button>
+          </div>
+        </Modal>
+
         {progress && (
           <>
             <div className="status">

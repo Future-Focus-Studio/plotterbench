@@ -1,6 +1,6 @@
 # CI test gate.
 #
-# Runs the pure-logic + headless capture/re-render suite (backlog tasks 05, 31)
+# Runs the pure-logic + headless capture/re-render suite
 # on every push and pull request. The capture harness exercises the real driver
 # emitters against a virtual plotter, so protocol golden-file drift and
 # SVG-pipeline fidelity regressions are caught here with no hardware in the loop.

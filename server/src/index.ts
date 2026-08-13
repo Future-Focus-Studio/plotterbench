@@ -85,7 +85,7 @@ let originEstablished = false;
 // is mirrored to state.json as the durable backup that survives a process
 // restart/crash. It snapshots the setup's options + baked geometry at start, so
 // editing/deleting the underlying setup can't shift stroke indices mid-plot.
-// See docs/tasks/49. (Recovering a persisted activePlot on startup is Phase D.)
+// Recovering a persisted activePlot on startup is not yet implemented.
 let activePlot: ActivePlot | null = null;
 // Synchronous reservation held from passing the /api/plot guard until plot()
 // has flipped `running` true. Closes the TOCTOU window across the `await` that

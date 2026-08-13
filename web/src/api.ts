@@ -1,6 +1,6 @@
 // Public client API surface. This module is intentionally thin: it selects a
-// transport (HTTP/WS today, IPC in the Electron build — see transport.ts and
-// docs/STRATEGY.md) and re-exports the pieces the UI imports. Existing imports
+// transport (HTTP/WS today, IPC in the Electron build — see transport.ts)
+// and re-exports the pieces the UI imports. Existing imports
 // (App.tsx, etc.) keep importing `api`, `openWs`, and the shared types from
 // "./api.js" unchanged.
 import type { ActivePlot, OptimizeStats, PlotOptions, PlotSetup, PlotSetupSummary, PortInfo, WsEvent } from "@shared/types.js";

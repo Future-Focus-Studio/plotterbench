@@ -5,7 +5,7 @@ import { Plotter, planPolylines, toMachineCoords } from "../src/plotter.js";
 import { attachCapture } from "../src/testing/virtual-device.js";
 import { DEFAULT_PLOT_OPTIONS, PlotOptions } from "../../shared/types.js";
 
-// setPosition / setPositionHere: the resume-from-pin primitive (task 41). It
+// setPosition / setPositionHere: the resume-from-pin primitive. It
 // re-establishes the coordinate frame at an operator-placed pen position without
 // moving the carriage, so a plot can continue mid-drawing from a chosen stroke.
 

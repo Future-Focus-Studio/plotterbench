@@ -1,4 +1,4 @@
-// Headless capture harness — the "virtual plotter" half (backlog task 31).
+// Headless capture harness — the "virtual plotter" half.
 //
 // A VirtualDevice is NOT a re-implementation of a driver. It is a real driver
 // (DrawCoreDriver / EBBDriver / …) whose serial backend has been swapped for an
@@ -25,7 +25,7 @@ export interface VirtualFirmwareOptions {
    * Firmware version line the device reports to the version query. Drivers
    * validate the prefix (DrawCore expects "DrawCore…", EBB expects "EBB…"), so
    * this must match. Vary it to exercise version-gated code paths — e.g. an EBB
-   * v2.x vs v3.x string for the plotink-style v2/v3 split (backlog task 24).
+   * v2.x vs v3.x string for the plotink-style v2/v3 split.
    */
   version: string;
   /**

@@ -10,5 +10,14 @@ reference_drivers
 # Local plotfiles data dir (dev server points PLOTTERBENCH_DATA_DIR here)
 .data
 
-# Personal journal/notes (symlink to private journal — never commit)
+# Private planning notes, roadmap, and tasks — never commit to the public repo.
+# Source code must never reference anything under docs/, because a reader of
+# the public repo cannot follow the link.
 docs
+
+# Agent instructions and per-project agent memory — private, never published
+CLAUDE.md
+CLAUDE.local.md
+.claude/
+AGENTS.md
+.cursor/

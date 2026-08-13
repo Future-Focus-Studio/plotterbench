@@ -130,7 +130,7 @@ export type WsEvent =
     };
 
 // ---------------------------------------------------------------------------
-// Plotfiles (durable setups + active-plot state). See docs/tasks/47..52.
+// Plotfiles (durable setups + active-plot state).
 // These types are the on-disk contract shared by the OSS server's store module
 // (server/src/store) and the sibling Electron app, so they live here with the
 // rest of the cross-boundary types. Kept dependency-free; the matching runtime

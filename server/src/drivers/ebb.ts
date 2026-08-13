@@ -31,7 +31,7 @@ const EBB_PRODUCT_ID = "fd92";
 const EM_RESOLUTION_16X = 1;
 // steps per inch along a native motor axis, at 16X. Exported so the headless
 // capture harness can invert SM step deltas back to millimetres when re-rendering
-// the EBB command stream (server/src/testing/rerender.ts, backlog task 31).
+// the EBB command stream (server/src/testing/rerender.ts).
 export const STEP_SCALE = 2032;
 export const MM_PER_INCH = 25.4;
 

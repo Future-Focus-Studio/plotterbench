@@ -11,7 +11,7 @@ const DEBUG = process.env.DEBUG_EBB !== "0";
  * injects a virtual backend that records every byte written and replies with
  * canned firmware responses — see `setBackendFactory`. Isolating I/O here is what
  * lets the golden-file / re-render tests exercise the *real* command emitters
- * without a serial port (backlog task 31).
+ * without a serial port.
  */
 export interface SerialBackend {
   /** True between a resolved open() and close(). */

@@ -1,11 +1,11 @@
-// Transport abstraction (backlog task 15).
+// Transport abstraction.
 //
 // The React UI talks to the backend through a Transport, never directly through
 // fetch/WebSocket. The source-available web build fulfills the contract over
 // HTTP + WebSocket (createHttpTransport, below). The paid Electron build will
 // fulfill the SAME contract over IPC — feature-identical, just a different wire
-// (see docs/STRATEGY.md). When the Electron scaffold lands (task 14), add a
-// createIpcTransport() and return it from selectTransport().
+// When the Electron scaffold lands, add a createIpcTransport() and return it
+// from selectTransport().
 
 import type {
   ActivePlot,
@@ -202,7 +202,7 @@ export function createHttpTransport(): Transport {
 
 /**
  * Pick the transport for the current runtime. Today there is only the HTTP/WS
- * transport. When the Electron build lands (task 14), detect the preload bridge
+ * transport. When the Electron build lands, detect the preload bridge
  * here (e.g. `window.plotterbenchIpc`) and return createIpcTransport() instead.
  */
 export function selectTransport(): Transport {

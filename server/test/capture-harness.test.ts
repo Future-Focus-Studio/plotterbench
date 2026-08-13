@@ -10,7 +10,7 @@ import type { Polyline } from "../src/svg.js";
 import { PROTOCOLS, capturePlot, captureHandshake } from "../src/testing/harness.js";
 import { rerenderDrawCore, rerenderEbb, compareGeometry } from "../src/testing/rerender.js";
 
-// Headless command-capture & re-render QA harness (backlog task 31).
+// Headless command-capture & re-render QA harness.
 //
 // Two automated test classes run entirely in software — no plotter, no paper:
 //
@@ -148,7 +148,7 @@ for (const protocol of PROTOCOLS) {
 }
 
 // Faking the firmware version lets both EBB code paths be exercised before an
-// AxiDraw is in hand (the v2/v3 split lands with the EBB port, backlog task 24).
+// AxiDraw is in hand.
 describe("virtual firmware version routing", () => {
   it("handshakes against a faked EBB v2 firmware", async () => {
     const ebb = PROTOCOLS.find((p) => p.id === "ebb")!;

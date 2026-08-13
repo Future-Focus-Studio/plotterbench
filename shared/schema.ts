@@ -78,7 +78,7 @@ export const PenSchema = z.object({
 });
 
 // ---------------------------------------------------------------------------
-// Plotfiles validation (see shared/types.ts and docs/tasks/48).
+// Plotfiles validation (see shared/types.ts).
 // Every setup/state file is validated on read, so a corrupt or hand-edited file
 // is rejected rather than silently feeding bad geometry to the motors. Array
 // bounds are deliberately generous — a real plot never approaches them; they

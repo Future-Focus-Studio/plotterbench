@@ -1,4 +1,4 @@
-// Headless capture harness — orchestration (backlog task 31).
+// Headless capture harness — orchestration.
 //
 // Runs the real SVG → driver pipeline against a VirtualDevice and returns the
 // captured command stream. Two entry points:
@@ -28,9 +28,8 @@ export interface Protocol {
 }
 
 // The protocols the harness exercises. Firmware version strings are plausible
-// real values; the EBB one is a v3.x string (the v2/v3 split lands with the EBB
-// port, backlog task 24 — captureHandshake takes a version override to test the
-// other path without a second registry entry).
+// real values; the EBB one is a v3.x string (captureHandshake takes a version
+// override to test the v2 path without a second registry entry).
 export const PROTOCOLS: Protocol[] = [
   {
     id: DrawCoreDriver.id,

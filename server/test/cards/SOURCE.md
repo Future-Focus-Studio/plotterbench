@@ -20,7 +20,7 @@ splits "compatibility" into three independent questions:
    Cards 01 / 05 / 06 / 07 / 09.
 
 Questions 1 and 2 are largely testable in software (see the headless capture
-harness, backlog task 31) *before* a machine is in hand.
+harness) *before* a machine is in hand.
 
 ## The cards
 

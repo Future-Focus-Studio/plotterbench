@@ -1,7 +1,7 @@
 # Headless capture & re-render harness
 
 A virtual plotter that runs the real SVG → driver pipeline with **no hardware**,
-so two classes of compatibility QA run on every commit (backlog task 31):
+so two classes of compatibility QA run on every commit:
 
 1. **Protocol golden files** — *given this SVG, the driver emits exactly these
    commands.* Each `(protocol × card)` command stream is committed under
@@ -18,7 +18,7 @@ in-memory one via `SerialTransport.setBackendFactory`. The driver's actual
 command *formatting* runs untouched; the fake backend just records every byte and
 replies with canned firmware responses so the command queue and handshake
 complete. The version reply is configurable, so version-gated paths (e.g. the
-EBB v2/v3 split, task 24) can be exercised by faking the firmware string.
+EBB v2/v3 split) can be exercised by faking the firmware string.
 
 | File | Role |
 |------|------|

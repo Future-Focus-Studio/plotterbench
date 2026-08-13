@@ -1,4 +1,4 @@
-// Headless capture harness — re-render & compare (backlog task 31).
+// Headless capture harness — re-render & compare.
 //
 // Parses a captured command stream back into the polylines it would draw, in the
 // driver's *machine* coordinate frame (millimetres). Comparing these against the

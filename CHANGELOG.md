@@ -14,8 +14,18 @@ below, because they change what the plotter physically does. Only tagged
 
 ## [Unreleased]
 
-_Nothing yet. Add entries here as work lands on `main`; they move under a new
-version heading when the next release is tagged._
+### Fixed
+- The SVG flattener now honours the viewport of a nested (non-root) `<svg>`
+  element: its `x`/`y`, its `viewBox` scale and origin, and its
+  `preserveAspectRatio` alignment. A `<use>` that resolves to an `<svg>` or a
+  `<symbol>` goes through the same mapping. Before this fix the content of every
+  nested viewport baked in its own inner user-space, so the tiles of a
+  composited or tiled SVG collapsed on top of each other in one corner. The
+  raster preview renders through the browser and was always correct, so the plot
+  silently disagreed with the canvas and gave no warning until pen hit paper.
+  The root `<svg>` is deliberately excluded, because the page-fit stage consumes
+  the root `viewBox`. This changes plotted geometry for any file that uses nested
+  viewports.
 
 ## [0.1.0] - 2026-06-28
 

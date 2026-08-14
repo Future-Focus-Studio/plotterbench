@@ -295,6 +295,7 @@ const STROKE_GLYPHS: Record<string, [number, number][][]> = {
   "M": [[[0,1],[0,0],[0.5,0.6],[1,0],[1,1]]],
   "X": [[[0,0],[1,1]],[[1,0],[0,1]]],
   "Y": [[[0,0],[0.5,0.55]],[[1,0],[0.5,0.55]],[[0.5,0.55],[0.5,1]]],
+  "A": [[[0,1],[0.5,0],[1,1]],[[0.2,0.6],[0.8,0.6]]],
 };
 
 /**
@@ -475,6 +476,176 @@ function buildCalibrationRuler(w: number, h: number): string {
 }
 
 /**
+ * Accuracy-probe pattern — built to diagnose the AxiDraw/EBB "lines land
+ * slightly off" bug. It provokes
+ * and makes visible the missed-step failure mode the EBB driver's un-ramped,
+ * constant-velocity moves can cause:
+ *   - Concentric closed squares: every corner is a direction reversal — where a
+ *     stepper commanded to full speed with no acceleration ramp is most likely
+ *     to slip. Lost steps show as corners that gap/overshoot or squares that
+ *     drift out of concentricity.
+ *   - Overtrace squares: one square retraced many times without lifting the pen.
+ *     Perfect overlap = repeatable; a fan of offset lines = accumulating slip.
+ *     The second square alternates lap direction, so direction-dependent
+ *     backlash shows as a split between the two travel directions.
+ *   - Registration marks: a "+" drawn FIRST and an "x" drawn LAST at the same
+ *     point. If the machine loses steps during the run, the x lands offset from
+ *     the +, reading out net accumulated drift over the whole plot.
+ *
+ * Because an SVG plots at a single global speed, the *speed ladder* is a
+ * procedure, not geometry: plot this at increasing Draw speeds and watch for the
+ * speed at which the squares stop closing. Missed steps worsen with speed;
+ * mechanical backlash does not — that is how the two causes are told apart, and
+ * the last clean speed is a usable stop-gap ceiling. Run with Optimize paths and
+ * Reverse OFF so draw order (hence the first/last registration marks) is
+ * preserved. Run the same pattern on a DrawCore machine as a control. All
+ * geometry derives from the page size.
+ */
+function buildAccuracyProbe(w: number, h: number): string {
+  const els: string[] = [];
+  const pt = (x: number, y: number) => `${x.toFixed(2)},${y.toFixed(2)}`;
+  const poly = (pts: [number, number][], sw = 0.4) =>
+    `<polyline points="${pts.map(([x, y]) => pt(x, y)).join(" ")}" fill="none" stroke="black" stroke-width="${sw}"/>`;
+  const line = (x1: number, y1: number, x2: number, y2: number, sw = 0.3) =>
+    poly([[x1, y1], [x2, y2]], sw);
+  const square = (cx: number, cy: number, hs: number, sw = 0.4) =>
+    poly([[cx - hs, cy - hs], [cx + hs, cy - hs], [cx + hs, cy + hs], [cx - hs, cy + hs], [cx - hs, cy - hs]], sw);
+
+  const m = Math.min(15, w * 0.06, h * 0.06);
+  const innerW = w - 2 * m, innerH = h - 2 * m;
+  const cx = w / 2;
+
+  // Registration "+" drawn FIRST, before any corner-stress geometry, at a fixed
+  // reference point near the origin corner. Its matching "x" is drawn LAST.
+  const rpx = m + 10, rpy = m + 10, arm = 6;
+  els.push(line(rpx - arm, rpy, rpx + arm, rpy, 0.4));
+  els.push(line(rpx, rpy - arm, rpx, rpy + arm, 0.4));
+
+  // Page frame.
+  els.push(`<rect x="${m.toFixed(2)}" y="${m.toFixed(2)}" width="${innerW.toFixed(2)}" height="${innerH.toFixed(2)}" fill="none" stroke="black" stroke-width="0.4"/>`);
+
+  // Concentric closed squares — the corner-reversal stress test.
+  const csY = m + innerH * 0.4;
+  const maxHalf = Math.min(innerW * 0.38, innerH * 0.26);
+  let outer = 0;
+  for (let hs = 6; hs <= maxHalf; hs += 6) {
+    els.push(square(cx, csY, hs));
+    outer = hs;
+  }
+  if (outer >= 6) els.push(strokeText(`${Math.round(outer * 2)}MM`, cx, csY - outer - 4, 3, "middle"));
+
+  // Overtrace repeatability — retrace a square many times without a pen lift.
+  const ovY = m + innerH * 0.82;
+  const ovH = Math.min(innerW * 0.1, innerH * 0.1, 18);
+  const LAPS = 10;
+  const corners = (x: number, y: number): [number, number][] => [
+    [x - ovH, y - ovH], [x + ovH, y - ovH], [x + ovH, y + ovH], [x - ovH, y + ovH],
+  ];
+  // Unidirectional (left): every lap traced the same way.
+  const lx = w * 0.37;
+  {
+    const c = corners(lx, ovY);
+    const pts: [number, number][] = [c[0]];
+    for (let i = 0; i < LAPS; i++) pts.push(c[1], c[2], c[3], c[0]);
+    els.push(poly(pts, 0.35));
+    // "1 WAY" = every lap traced the same direction (repeatability only).
+    els.push(strokeText(`X${LAPS}`, lx, ovY - ovH - 9, 3, "middle"));
+    els.push(strokeText("1 WAY", lx, ovY - ovH - 4, 3, "middle"));
+  }
+  // Bidirectional (right): alternate CW/CCW each lap to expose backlash.
+  const rx = w * 0.63;
+  {
+    const c = corners(rx, ovY);
+    const pts: [number, number][] = [c[0]];
+    for (let i = 0; i < LAPS; i++) {
+      if (i % 2 === 0) pts.push(c[1], c[2], c[3], c[0]);
+      else pts.push(c[3], c[2], c[1], c[0]);
+    }
+    els.push(poly(pts, 0.35));
+    // "2 WAY" = laps alternate direction, so backlash splits the two directions.
+    els.push(strokeText(`X${LAPS}`, rx, ovY - ovH - 9, 3, "middle"));
+    els.push(strokeText("2 WAY", rx, ovY - ovH - 4, 3, "middle"));
+  }
+
+  // Registration "x" drawn LAST, over the "+" from the start of the run.
+  els.push(line(rpx - arm, rpy - arm, rpx + arm, rpy + arm, 0.4));
+  els.push(line(rpx - arm, rpy + arm, rpx + arm, rpy - arm, 0.4));
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}mm" height="${h}mm" viewBox="0 0 ${w} ${h}">\n${els.join("\n")}\n</svg>`;
+}
+
+/**
+ * Drift-localization pattern — a companion to the accuracy probe, built to find
+ * WHERE net position drift accumulates on the AxiDraw/EBB, where some strokes
+ * land slightly off their intended start/end positions. The accuracy probe
+ * answers "how much did the machine drift over the whole run?"; this answers
+ * "how fast, and from what?".
+ *
+ * A vertical reference line with a ground-truth notch at each rung height is
+ * drawn FIRST, while the machine is still on-position. Then, rung by rung top to
+ * bottom, a batch of full-width fast pen-up travels is run (the moves most likely
+ * to lose steps on an un-ramped driver) and only then is that rung drawn out from
+ * the reference line. Because each rung is drawn later in the run, the gap
+ * between a rung's left end and its ground-truth notch grows down the ladder if
+ * the machine is drifting — so the ladder reads as a drift-vs-progress trail, and
+ * the growth is dominated by the travel batches between rungs. A start "+" and a
+ * final "x" over it give the same net-drift-at-origin reading as the probe. Run
+ * with Optimize and Reverse OFF (draw order is the measurement). All geometry
+ * derives from the page size.
+ */
+function buildDriftTrail(w: number, h: number): string {
+  const els: string[] = [];
+  const pt = (x: number, y: number) => `${x.toFixed(2)},${y.toFixed(2)}`;
+  const poly = (pts: [number, number][], sw = 0.4) =>
+    `<polyline points="${pts.map(([x, y]) => pt(x, y)).join(" ")}" fill="none" stroke="black" stroke-width="${sw}"/>`;
+  const line = (x1: number, y1: number, x2: number, y2: number, sw = 0.3) =>
+    poly([[x1, y1], [x2, y2]], sw);
+  const vtick = (x: number, y: number, len = 3, sw = 0.35) => line(x, y - len / 2, x, y + len / 2, sw);
+
+  const m = Math.min(15, w * 0.06, h * 0.06);
+  const xRef = m + 8;
+  const topY = m + 12, botY = h - m - 12;
+  const usableH = botY - topY;
+  const N = Math.max(4, Math.min(12, Math.floor(usableH / 24)));
+  const rungGap = usableH / (N + 1);
+  const rungLen = Math.max(25, Math.min(70, (w - 2 * m) * 0.35));
+  const xR = w - m - 8; // far-right ping-pong point (full-width travel)
+  const arm = 5;
+  const rungY = (k: number) => topY + k * rungGap;
+
+  // Ground truth, drawn FIRST (machine still on-position): the reference line
+  // and a left-pointing notch at each rung height.
+  els.push(line(xRef, topY, xRef, botY, 0.5));
+  for (let k = 1; k <= N; k++) els.push(line(xRef - 3, rungY(k), xRef, rungY(k), 0.4));
+  // Start "+".
+  els.push(line(xRef - arm, topY, xRef + arm, topY, 0.4));
+  els.push(line(xRef, topY - arm, xRef, topY + arm, 0.4));
+
+  // For each rung: a full-width fast-travel batch, then draw the rung. Its left
+  // end nominally sits at (xRef, rungY) — drift detaches it from its notch, by
+  // more for later (lower) rungs.
+  for (let k = 1; k <= N; k++) {
+    const yk = rungY(k);
+    const ys = yk - rungGap * 0.45; // stress batch sits in the gap above the rung
+    // Ping-pong across the full width: left point on the reference line, right
+    // point at the far edge, a few times, at travel speed with the pen up.
+    els.push(vtick(xR, ys - 1.5));
+    els.push(vtick(xRef, ys));
+    els.push(vtick(xR, ys + 1.5));
+    els.push(vtick(xRef, ys + 3));
+    // The rung.
+    els.push(line(xRef, yk, xRef + rungLen, yk, 0.4));
+    els.push(strokeText(String(k), xRef + rungLen + 3, yk - 1.5, 3, "start"));
+  }
+
+  // Final "x" over the start "+": total net drift after the whole run.
+  els.push(line(xRef - arm, topY - arm, xRef + arm, topY + arm, 0.4));
+  els.push(line(xRef - arm, topY + arm, xRef + arm, topY - arm, 0.4));
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}mm" height="${h}mm" viewBox="0 0 ${w} ${h}">\n${els.join("\n")}\n</svg>`;
+}
+
+/**
  * Registry of calibration test patterns. Each entry is a label for the dropdown
  * and a builder that turns the current page size (mm) into an SVG string. To add
  * a pattern, write a builder above and add one entry here.
@@ -483,6 +654,8 @@ const TEST_PATTERNS: Record<string, { label: string; build: (w: number, h: numbe
   corners: { label: "Corner numbers", build: buildCornerNumbers },
   size: { label: "Size measurement", build: buildSizeMeasurement },
   ruler: { label: "Calibration ruler (mm)", build: buildCalibrationRuler },
+  accuracy: { label: "Accuracy probe (AxiDraw)", build: buildAccuracyProbe },
+  drift: { label: "Drift localization (AxiDraw)", build: buildDriftTrail },
 };
 
 function fmtMm(mm: number): string {

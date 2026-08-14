@@ -365,9 +365,15 @@ app.post("/api/motors", async (req, res) => {
   }
 });
 
-app.post("/api/home", async (_req, res) => {
+app.post("/api/home", async (req, res) => {
+  // Homing lifts the pen and travels, so it needs the operator's real pen and
+  // speed settings — exactly like /api/pen. Running it on the defaults lifts an
+  // EBB servo to the wrong height and commands a travel far faster than the
+  // machine can start from a standstill.
+  const opts = parseOrReject(res, PlotOptionsBodySchema, (req.body as { options?: unknown })?.options);
+  if (!opts) return;
   try {
-    await plotter.home();
+    await plotter.home(opts);
     res.json({ ok: true });
   } catch (err) {
     res.status(500).json({ error: (err as Error).message });

@@ -1159,7 +1159,7 @@ export default function App() {
 
   const penUp = async () => { try { await api.pen("up", plotOptions); } catch (e) { setStatus({ msg: (e as Error).message, kind: "error" }); } };
   const penDown = async () => { try { await api.pen("down", plotOptions); } catch (e) { setStatus({ msg: (e as Error).message, kind: "error" }); } };
-  const home = async () => { try { await api.home(); } catch (e) { setStatus({ msg: (e as Error).message, kind: "error" }); } };
+  const home = async () => { try { await api.home(plotOptions); } catch (e) { setStatus({ msg: (e as Error).message, kind: "error" }); } };
   const motorsOff = async () => { try { await api.motors(false); } catch (e) { setStatus({ msg: (e as Error).message, kind: "error" }); } };
 
   const plot = async (startPolylineIndex = 0) => {

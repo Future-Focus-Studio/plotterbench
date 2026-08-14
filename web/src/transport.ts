@@ -59,7 +59,9 @@ export interface PlotterApi {
   disconnect(): Promise<{ connected: false }>;
   pen(state: "up" | "down", options: PlotOptions): Promise<{ ok: true }>;
   motors(enable: boolean): Promise<{ ok: true }>;
-  home(): Promise<{ ok: true }>;
+  /** Lift the pen and travel to the origin, using the operator's pen and
+   *  speed settings — homing moves the machine, so it must not run on defaults. */
+  home(options: PlotOptions): Promise<{ ok: true }>;
   setOrigin(): Promise<{ ok: true }>;
   /**
    * Resume-from-pin: declare the pen to be at the start of the polyline selected
@@ -135,7 +137,7 @@ export function createHttpTransport(): Transport {
     disconnect: () => req("/api/disconnect", { method: "POST" }),
     pen: (state, options) => req("/api/pen", { method: "POST", body: JSON.stringify({ state, options }) }),
     motors: (enable) => req("/api/motors", { method: "POST", body: JSON.stringify({ enable }) }),
-    home: () => req("/api/home", { method: "POST" }),
+    home: (options) => req("/api/home", { method: "POST", body: JSON.stringify({ options }) }),
     setOrigin: () => req("/api/set-origin", { method: "POST" }),
     setStartPoint: (svg, options) => req("/api/set-origin-at", { method: "POST", body: JSON.stringify({ svg, options }) }),
     plot: (svg, options) => req("/api/plot", { method: "POST", body: JSON.stringify({ svg, options }) }),

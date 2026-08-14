@@ -15,6 +15,16 @@ below, because they change what the plotter physically does. Only tagged
 ## [Unreleased]
 
 ### Fixed
+- "Go to origin" now uses the operator's pen and speed settings. `POST /api/home`
+  took no options, so the engine fell back to the shipped defaults: the pen rose
+  to the default servo height rather than the configured one, and the travel ran
+  at the default 80 mm/s. On an AxiDraw that lifted the pen only part way and
+  stalled the carriage, because the EBB driver has no acceleration ramping and
+  cannot start that fast from a standstill. Grbl plans its own acceleration and
+  reads a Z depth that is fully raised by default, so the iDraw never showed the
+  fault. `Plotter.home`, `penUp`, and `penDown` now require their options
+  argument, so a caller can no longer omit it and silently run the machine on
+  stock values.
 - A slow plot no longer aborts with a serial timeout. The reply budget was a flat
   15 s, which one move can exceed at a low pen speed: a 400 mm travel at 25 mm/s
   takes 16 s and killed the plot mid-stroke. A plotter acks a motion command when

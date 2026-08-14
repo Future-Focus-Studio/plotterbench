@@ -109,7 +109,11 @@ export class Plotter {
     this.resumeResolve = null;
   }
 
-  async penUp(opts: PlotOptions = DEFAULT_PLOT_OPTIONS) {
+  // `opts` is deliberately required on penUp/penDown/home. These three used to
+  // default to DEFAULT_PLOT_OPTIONS, which meant a caller that forgot to pass
+  // the operator's settings silently ran the machine on stock values — the pen
+  // lifted to the wrong servo height and travel ran at the default speed.
+  async penUp(opts: PlotOptions) {
     // Pass the whole options object; the driver reads the fields its hardware
     // uses (Z depth for DrawCore, servo height for the AxiDraw/EBB family).
     await this.device.penUp(opts);
@@ -117,13 +121,13 @@ export class Plotter {
     if (opts.penUpDelayMs > 0) await this.device.dwellSeconds(opts.penUpDelayMs / 1000);
   }
 
-  async penDown(opts: PlotOptions = DEFAULT_PLOT_OPTIONS) {
+  async penDown(opts: PlotOptions) {
     await this.device.penDown(opts);
     this.currentFeedMmPerMin = opts.penSpeedMmPerMin;
     if (opts.penDownDelayMs > 0) await this.device.dwellSeconds(opts.penDownDelayMs / 1000);
   }
 
-  async home(opts: PlotOptions = DEFAULT_PLOT_OPTIONS) {
+  async home(opts: PlotOptions) {
     await this.penUp(opts);
     await this.setFeed(opts.travelSpeedMmPerSec * 60);
     await this.moveToPage(0, 0, opts);

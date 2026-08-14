@@ -23,6 +23,29 @@ export type PenSettings = Pick<
   "penUpZ" | "penDownZ" | "penSpeedMmPerMin" | "penUpPercent" | "penDownPercent"
 >;
 
+/**
+ * A comparison between the steps the host believes it commanded and the
+ * firmware's own step counter, read straight off the board.
+ *
+ * This is the one measurement that separates "the firmware never issued the
+ * steps" from "the firmware issued them and the machine did not follow". The
+ * counter reports steps the firmware ISSUED, not steps the motor actually took,
+ * so agreement does not mean the pen went where it was told — it means the loss
+ * is downstream of the firmware, in the motors or the mechanics.
+ */
+export interface StepAudit {
+  /** Per-motor names, for display. */
+  labels: string[];
+  /** Steps the host believes it commanded since the origin was set. */
+  host: number[];
+  /** The firmware's own counter, per motor. */
+  device: number[];
+  /** device - host, per motor. All zero = the firmware issued everything asked. */
+  deltaSteps: number[];
+  /** deltaSteps as machine travel, for drivers that can express it. */
+  deltaMm?: { x: number; y: number };
+}
+
 export interface SendOptions {
   timeoutMs?: number;
   /** Whether to wait for an "ok"-style ack. Defaults to the driver's per-command rule. */
@@ -64,6 +87,12 @@ export interface PlotterDriver {
   dwellSeconds(sec: number): Promise<void>;
   home(): Promise<void>;
   sleep(): Promise<void>;
+  /**
+   * Optional diagnostic: read the firmware's step counter and compare it with
+   * the host's tracked position. Drivers whose firmware exposes no such counter
+   * leave this undefined. Read-only — it must not move anything.
+   */
+  readStepAudit?(): Promise<StepAudit>;
 }
 
 /**

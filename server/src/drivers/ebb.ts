@@ -1,4 +1,4 @@
-import { PenSettings, PlotterDriver, PortInfo } from "./types.js";
+import { PenSettings, PlotterDriver, PortInfo, StepAudit } from "./types.js";
 import { SerialTransport } from "./transport.js";
 
 // EBB (EiBotBoard) driver — the AxiDraw family: AxiDraw V2/V3, V3/A3, SE/A1–A3,
@@ -321,6 +321,47 @@ export class EBBDriver extends SerialTransport implements PlotterDriver {
   /** Disable both motors (lets the carriage be moved by hand). */
   async sleep() {
     await this.send("EM,0,0");
+  }
+
+  /**
+   * Read the EBB's global step counter (QS) and compare it with the host's
+   * tracked motor positions. zeroPosition() clears both sides (host counters to
+   * 0, firmware counter via CS), so after a plot that started from a set origin
+   * the two must agree exactly.
+   *
+   * A disagreement means steps the host commanded never left the firmware, which
+   * is a driver or protocol defect. Agreement means the firmware issued every
+   * step asked of it — the counter records issued steps, not steps the motor
+   * actually turned, so the pen can still be in the wrong place. That narrows the
+   * loss to the motors or the mechanics and rules the command path out.
+   *
+   * Read-only: QS moves nothing.
+   */
+  async readStepAudit(): Promise<StepAudit> {
+    const reply = await this.send("QS", { timeoutMs: 2500 });
+    const line = reply.join(" ").trim();
+    const parts = line.split(",").map((p) => Number(p.trim()));
+    if (parts.length < 2 || parts.some((n) => !Number.isFinite(n))) {
+      throw new Error(`Unexpected QS reply: ${JSON.stringify(line)}`);
+    }
+
+    const [deviceM1, deviceM2] = parts;
+    const dM1 = deviceM1 - this.motor1Steps;
+    const dM2 = deviceM2 - this.motor2Steps;
+    // Inverse of the H-bot transform in moveTo: X follows (M1+M2)/2, Y follows
+    // (M1-M2)/2, in steps, then steps → inches → mm.
+    const deltaMm = {
+      x: ((dM1 + dM2) / (2 * STEP_SCALE)) * MM_PER_INCH,
+      y: ((dM1 - dM2) / (2 * STEP_SCALE)) * MM_PER_INCH,
+    };
+
+    return {
+      labels: ["motor1 (X+Y)", "motor2 (X-Y)"],
+      host: [this.motor1Steps, this.motor2Steps],
+      device: [deviceM1, deviceM2],
+      deltaSteps: [dM1, dM2],
+      deltaMm,
+    };
   }
 
   // ---- Helpers ----

@@ -365,6 +365,28 @@ app.post("/api/motors", async (req, res) => {
   }
 });
 
+// Diagnostic: compare the firmware's step counter with the host's tracked
+// position. Read-only, and only meaningful right after a plot that started from
+// a set origin — the origin clears both counters, so the two must then agree.
+// Not every protocol exposes a counter, hence the 501.
+app.get("/api/step-audit", async (_req, res) => {
+  if (!driver.isOpen()) return res.status(400).json({ error: "not connected" });
+  if (!driver.readStepAudit) {
+    return res.status(501).json({ error: `${driverMeta().driverName} exposes no step counter` });
+  }
+  try {
+    const audit = await driver.readStepAudit();
+    console.log(
+      `[step-audit] host=${audit.host.join(",")} device=${audit.device.join(",")} ` +
+        `delta=${audit.deltaSteps.join(",")} steps` +
+        (audit.deltaMm ? ` (${audit.deltaMm.x.toFixed(3)}, ${audit.deltaMm.y.toFixed(3)} mm)` : "")
+    );
+    res.json(audit);
+  } catch (err) {
+    res.status(500).json({ error: (err as Error).message });
+  }
+});
+
 app.post("/api/home", async (req, res) => {
   // Homing lifts the pen and travels, so it needs the operator's real pen and
   // speed settings — exactly like /api/pen. Running it on the defaults lifts an

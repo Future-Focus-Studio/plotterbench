@@ -19,19 +19,12 @@ heading when the next release is tagged._
 
 ## [0.2.0] - 2026-08-14
 
-Durable setups, a resumable plot, and an AxiDraw accuracy fix.
+A resumable plot and an AxiDraw accuracy fix.
 
 ### Added
-- **Plotfiles — durable setups saved on disk.** A setup is a named plotfile
-  holding the SVG plus every plot option, stored under the server's data
-  directory. Save the current setup, then list, load, rename, duplicate, or
-  delete setups from a new panel in the app. Setups survive a browser reload and
-  a server restart.
 - **The server owns the active plot.** A running plot is a durable, server-side
-  handle rather than browser state, snapshotting the setup's options and baked
-  geometry when it starts — so editing or deleting the underlying setup cannot
-  shift stroke indices mid-plot, and a reload no longer loses track of a plot in
-  progress.
+  handle rather than browser state, snapshotting its options and baked geometry
+  when it starts, so a reload no longer loses track of a plot in progress.
 - **Resume a plot from any instruction.** Click a row in the Instructions list to
   pin it as the start point. The pre-plot confirmation then asks you to place the
   pen over that segment's start rather than at the origin, and plotting continues
@@ -48,6 +41,14 @@ Durable setups, a resumable plot, and an AxiDraw accuracy fix.
   drivers whose firmware has no counter report 501.
 - An SVG analysis overlay on file load (prototype), and an elapsed wall-clock
   timer in the plot progress readout.
+
+### Not in this release
+- **Saving and reopening projects (plotfiles) is present in the code but switched
+  off**, behind `FEATURES.plotfiles` in `shared/features.ts`. The store, the file
+  format, and the REST layer all work, but the feature is unfinished — there is no
+  export or import, so a saved project cannot move between machines. The Project
+  panel is hidden and every `/api/setups` route answers 404. Shipping half of it
+  would set an expectation a later release has to walk back.
 
 ### Changed
 - **Calibration plots now ignore the Optimize paths and Reverse toggles.** A

@@ -7,6 +7,7 @@ import SetupsBrowser from "./SetupsPanel.js";
 import SvgTree, { applyLayerColors, buildSvgTree, filterSvgByHidden, SvgTreeNode } from "./SvgTree.js";
 import { TEST_PATTERNS } from "./patterns.js";
 import { api, openWs, OptimizeStats, PlotOptions, PlotSetup, PlotSetupSummary, PortInfo, WsEvent } from "./api.js";
+import { FEATURES } from "@shared/features.js";
 import { DEFAULT_PLOT_OPTIONS } from "@shared/types.js";
 import { lengthToMm } from "@shared/svg-units.js";
 
@@ -977,7 +978,7 @@ export default function App() {
     }
   }, []);
 
-  useEffect(() => { refreshSetups(); }, [refreshSetups]);
+  useEffect(() => { if (FEATURES.plotfiles) refreshSetups(); }, [refreshSetups]);
 
   // Load a saved setup back into the editor: parse its SVG and restore every plot
   // option from the snapshot — the reverse of how `plotOptions` is derived from
@@ -1400,7 +1401,9 @@ export default function App() {
         {connStatus && <div className={`status ${connStatus.kind === "error" ? "error" : connStatus.kind === "warn" ? "warn" : ""}`}>{connStatus.msg}</div>}
         </div>
 
-        <div className="section">
+        {/* The whole Project section is the plotfiles feature (FEATURES.plotfiles),
+            off for 0.2.0 — a heading with no controls under it reads as broken. */}
+        {FEATURES.plotfiles && <div className="section">
         <h2>Project</h2>
         <div className="project-buttons">
           <button
@@ -1415,7 +1418,7 @@ export default function App() {
             Open
           </button>
         </div>
-        </div>
+        </div>}
 
         <div className="section">
         <h2>Page</h2>
@@ -1891,7 +1894,7 @@ export default function App() {
           </div>
         </Modal>
 
-        <Modal open={browseOpen} onClose={() => setBrowseOpen(false)} title="Open project">
+        <Modal open={browseOpen && FEATURES.plotfiles} onClose={() => setBrowseOpen(false)} title="Open project">
           <SetupsBrowser
             setups={setups}
             loading={setupsLoading}

@@ -10,6 +10,7 @@ import { PlotterDriver, PlotterDriverClass, PortInfo } from "./drivers/types.js"
 import { detectDriver, listPorts, DEFAULT_DRIVER } from "./drivers/registry.js";
 import { flattenSvg } from "./svg.js";
 import { isLocalOrigin } from "./origin.js";
+import { FEATURES } from "../../shared/features.js";
 import { optimizePolylines } from "./optimize.js";
 import { planPolylines, Plotter, PlotProgress } from "./plotter.js";
 import {
@@ -106,7 +107,8 @@ async function ensureDriverFor(port: PortInfo): Promise<void> {
   plotter = new Plotter(driver);
 }
 
-const server = http.createServer(app);
+// Exported so a test can await the listener and close it; nothing else imports it.
+export const server = http.createServer(app);
 const wss = new WebSocketServer({
   server,
   path: "/ws",
@@ -683,6 +685,15 @@ app.get("/api/active-plot", (_req, res) => {
 // ---------- Setups (plotfile) CRUD ----------
 // REST over the Phase A store. The scratch setup is hidden from listings by the
 // store; these routes let the UI save/load/manage named setups.
+//
+// Gated behind FEATURES.plotfiles, which is off for the 0.2.0 release: the
+// feature is unfinished, so it must not be reachable even though the code ships.
+// The guard runs ahead of every route below, so a client that calls one anyway
+// gets a 404 rather than a partially working feature.
+app.use("/api/setups", (_req, res, next) => {
+  if (!FEATURES.plotfiles) return res.status(404).json({ error: "not found" });
+  next();
+});
 
 app.get("/api/setups", async (_req, res) => {
   try {

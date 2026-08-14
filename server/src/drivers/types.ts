@@ -82,7 +82,18 @@ export interface PlotterDriver {
   setPosition(xMm: number, yMm: number): Promise<void>;
   penUp(pen: PenSettings): Promise<void>;
   penDown(pen: PenSettings): Promise<void>;
-  moveTo(xMm: number, yMm: number, feedMmPerMin?: number): Promise<void>;
+  /**
+   * Absolute linear move. `profile` tells the driver whether this move stands
+   * alone or continues a stroke: a "ramped" move begins and ends at rest and may
+   * need acceleration, while a "continuous" move flows into the next one. A
+   * driver whose firmware plans its own acceleration can ignore it.
+   */
+  moveTo(
+    xMm: number,
+    yMm: number,
+    feedMmPerMin?: number,
+    profile?: "continuous" | "ramped",
+  ): Promise<void>;
   setFeed(feedMmPerMin: number): Promise<void>;
   dwellSeconds(sec: number): Promise<void>;
   home(): Promise<void>;

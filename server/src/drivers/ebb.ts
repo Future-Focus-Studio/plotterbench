@@ -84,6 +84,59 @@ const PEN_LOWER_RATE = 0.5;
 // stays responsive — the same chunking approach as plotink's (MIT) doTimedPause.
 const MAX_PAUSE_CHUNK_MS = 750;
 
+// ---- Acceleration ramp (travel moves) ----
+//
+// An SM move runs at constant velocity, so issuing a travel as one command asks
+// the carriage to reach full speed instantly from a standstill. Measured on an
+// AxiDraw V3/A3: a plot whose travels ran at 80 mm/s finished 1.12 mm out of
+// position, repeatably, while the drawn geometry was perfect. The same plot with
+// travel at 40 mm/s came back within 0.1 mm. The firmware's own step counter
+// agreed with the host in both cases, so the steps were issued and the motors
+// did not take them.
+//
+// MAX_VELOCITY_STEP_MM_PER_S is that measurement turned into a rule: 40 mm/s is
+// the largest instantaneous velocity change this machine was observed to survive,
+// so allow half of it per step and ramp in stages. Halving is the margin for
+// machines heavier, faster, or worse maintained than the one measured.
+const MAX_VELOCITY_STEP_MM_PER_S = 20;
+
+// Each ramp stage is a separate SM. Long enough that the command rate stays sane
+// on a slow link, short enough that a ramp resolves in a handful of stages.
+const RAMP_STAGE_MS = 25;
+
+// Below this a move is too short to be worth ramping: the whole move is over
+// before a stage completes, and the velocity it reaches is bounded by its own
+// brevity. Emitted as a single SM, as before.
+const MIN_RAMP_DISTANCE_MM = 1.0;
+
+/**
+ * How a move should be executed.
+ * - "continuous": one constant-velocity SM. Correct inside a stroke, where the
+ *   engine has already subdivided and consecutive moves flow into each other.
+ * - "ramped": accelerate from rest to the feed rate and back down to rest,
+ *   for a move that stands alone — a pen-up travel between strokes.
+ */
+export type MoveProfile = "continuous" | "ramped";
+
+/**
+ * The speed of each ramp stage, climbing to `cruiseMmPerSec` in steps no larger
+ * than MAX_VELOCITY_STEP_MM_PER_S. The first stage is the step size itself, not
+ * zero — a zero-speed stage would take no time and move nothing.
+ *
+ * Exported for unit testing: this is the whole of the ramp's shape.
+ */
+export function rampSpeeds(cruiseMmPerSec: number): number[] {
+  const stages: number[] = [];
+  for (
+    let v = MAX_VELOCITY_STEP_MM_PER_S;
+    v < cruiseMmPerSec;
+    v += MAX_VELOCITY_STEP_MM_PER_S
+  ) {
+    stages.push(v);
+  }
+  return stages;
+}
+
 export class EBBDriver extends SerialTransport implements PlotterDriver {
   static readonly id = "ebb";
   static readonly displayName = "AxiDraw (EBB)";
@@ -255,17 +308,42 @@ export class EBBDriver extends SerialTransport implements PlotterDriver {
   }
 
   /**
-   * Absolute linear move to (xMm, yMm). The EBB only does relative stepper
-   * moves, so we convert the target to absolute motor steps, subtract our
-   * tracked position to get the per-motor delta, size the move duration from the
-   * feed rate (stretched if needed to stay under the step-rate ceiling), and
-   * send a single SM command.
+   * Absolute linear move to (xMm, yMm).
+   *
+   * With the default "continuous" profile this is one constant-velocity SM,
+   * which is what a stroke wants: the engine has already subdivided it, and
+   * consecutive moves flow into one another.
+   *
+   * With the "ramped" profile the move is planned as a trapezoid and emitted as
+   * several SM commands — accelerate, cruise, decelerate. A pen-up travel is a
+   * move that begins and ends at rest, and asking the carriage to reach travel
+   * speed instantly is what loses steps (see the ramp constants above).
    */
-  async moveTo(xMm: number, yMm: number, feedMmPerMin?: number) {
+  async moveTo(
+    xMm: number,
+    yMm: number,
+    feedMmPerMin?: number,
+    profile: MoveProfile = "continuous",
+  ) {
     const requested = feedMmPerMin && feedMmPerMin > 0 ? feedMmPerMin : this.feedMmPerMin;
     // Hard-cap at the machine's physical top speed regardless of what's asked.
     const feed = Math.min(requested, MAX_XY_SPEED_MM_PER_MIN);
 
+    if (profile === "ramped") {
+      await this.moveRamped(xMm, yMm, feed);
+      return;
+    }
+    await this.moveSegment(xMm, yMm, feed);
+  }
+
+  /**
+   * Emit one constant-velocity SM to an absolute target.
+   *
+   * Position stays exact because the motor targets are computed from the
+   * absolute coordinate and the delta is taken against the tracked position:
+   * rounding never accumulates, however many segments a move is split into.
+   */
+  private async moveSegment(xMm: number, yMm: number, feed: number) {
     const xIn = xMm / MM_PER_INCH;
     const yIn = yMm / MM_PER_INCH;
     // H-bot transform: Motor1 follows X+Y, Motor2 follows X-Y.
@@ -296,6 +374,76 @@ export class EBBDriver extends SerialTransport implements PlotterDriver {
 
     this.motor1Steps = targetM1;
     this.motor2Steps = targetM2;
+  }
+
+  /**
+   * Plan a straight move as a trapezoid and emit it as a series of SM segments.
+   *
+   * The profile is built from a velocity limit rather than an acceleration
+   * constant, because a velocity limit is what the hardware measurement gave us:
+   * speed climbs by at most MAX_VELOCITY_STEP_MM_PER_S per stage, holds at the
+   * feed rate, then comes back down the same way. Acceleration is the
+   * consequence (MAX_VELOCITY_STEP_MM_PER_S / RAMP_STAGE_MS), not the input.
+   *
+   * Every segment targets an absolute coordinate along the line, so the endpoint
+   * is exactly the requested one and no rounding accumulates across the stages.
+   */
+  private async moveRamped(xMm: number, yMm: number, feed: number) {
+    const startX = this.xMm();
+    const startY = this.yMm();
+    const dx = xMm - startX;
+    const dy = yMm - startY;
+    const distMm = Math.hypot(dx, dy);
+
+    const cruiseMmPerSec = feed / 60;
+    // Too short to ramp, or too slow to need one: a move that never exceeds the
+    // safe instantaneous step cannot stall, whatever its length.
+    if (distMm < MIN_RAMP_DISTANCE_MM || cruiseMmPerSec <= MAX_VELOCITY_STEP_MM_PER_S) {
+      await this.moveSegment(xMm, yMm, feed);
+      return;
+    }
+
+    const speeds = rampSpeeds(cruiseMmPerSec);
+    const stageMm = (speeds.reduce((a, b) => a + b, 0) * RAMP_STAGE_MS) / 1000;
+    // Both ramps must fit with something left to cruise. If they do not, the move
+    // is too short to reach the requested speed, so lower the target until it is.
+    const rampPairMm = 2 * stageMm;
+    const usableCruise = distMm - rampPairMm;
+
+    let plan: { speed: number; mm: number }[];
+    if (usableCruise > 0) {
+      plan = [
+        ...speeds.map((speed, i) => ({ speed, mm: (speed * RAMP_STAGE_MS) / 1000, i })),
+        { speed: cruiseMmPerSec, mm: usableCruise },
+        ...[...speeds].reverse().map((speed) => ({ speed, mm: (speed * RAMP_STAGE_MS) / 1000 })),
+      ];
+    } else {
+      // Triangular: scale both ramps down to exactly fill the distance.
+      const scale = distMm / rampPairMm;
+      plan = [
+        ...speeds.map((speed) => ({ speed, mm: ((speed * RAMP_STAGE_MS) / 1000) * scale })),
+        ...[...speeds].reverse().map((speed) => ({ speed, mm: ((speed * RAMP_STAGE_MS) / 1000) * scale })),
+      ];
+    }
+
+    let travelled = 0;
+    for (let i = 0; i < plan.length; i++) {
+      travelled += plan[i].mm;
+      // Last stage lands on the exact requested target, absorbing any float drift.
+      const isLast = i === plan.length - 1;
+      const t = isLast ? 1 : Math.min(travelled / distMm, 1);
+      await this.moveSegment(startX + dx * t, startY + dy * t, plan[i].speed * 60);
+    }
+  }
+
+  /** Current tracked X in mm, from the motor step counters. */
+  private xMm(): number {
+    return ((this.motor1Steps + this.motor2Steps) / (2 * STEP_SCALE)) * MM_PER_INCH;
+  }
+
+  /** Current tracked Y in mm, from the motor step counters. */
+  private yMm(): number {
+    return ((this.motor1Steps - this.motor2Steps) / (2 * STEP_SCALE)) * MM_PER_INCH;
   }
 
   async dwellSeconds(sec: number) {

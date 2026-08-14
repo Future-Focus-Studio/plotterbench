@@ -63,22 +63,38 @@ describe("Plotter.home on an EBB", () => {
     await p.home(opts({ ...operatorOpts, flipX: false, flipY: false }));
     await d.close();
 
-    // The homing travel is the last SM with a non-zero step delta.
     const moves = cap.commands
       .slice(before)
       .filter((c) => c.startsWith("SM,"))
       .map((c) => c.split(",").map(Number).slice(1))
       .filter(([, m1, m2]) => m1 !== 0 || m2 !== 0);
-    expect(moves.length).toBe(1);
 
-    const [durationMs, m1, m2] = moves[0];
-    // 100 mm back along +X: both motors turn by the same signed amount.
-    expect(m1).toBe(m2);
-    expect(m1).toBeLessThan(0);
+    // Homing is a standalone travel, so it ramps: it is emitted as several SM
+    // segments (accelerate, cruise, decelerate), not one constant-velocity move.
+    expect(moves.length).toBeGreaterThan(1);
 
-    // 100 mm at 25 mm/s is 4 s. At the default 80 mm/s it would be 1.25 s.
-    expect(durationMs).toBeGreaterThan(3_500);
-    expect(durationMs).toBeLessThan(4_500);
+    // 100 mm back along +X: every segment turns both motors by the same signed
+    // amount, and every segment travels in the same direction.
+    for (const [, m1, m2] of moves) {
+      expect(m1).toBe(m2);
+      expect(m1).toBeLessThan(0);
+    }
+
+    // The ramp changes how the distance is delivered, not how far it goes.
+    const totalM1 = moves.reduce((sum, [, m1]) => sum + m1, 0);
+    expect(totalM1).toBe(-100 * (2032 / 25.4));
+
+    // 100 mm at 25 mm/s is 4 s. At the default 80 mm/s it would be 1.25 s. The
+    // ramp only adds time, because its stages run slower than the cruise.
+    const totalMs = moves.reduce((sum, [ms]) => sum + ms, 0);
+    expect(totalMs).toBeGreaterThan(3_500);
+    expect(totalMs).toBeLessThan(6_000);
+
+    // No segment may exceed the operator's speed. Steps are 1/80 mm each.
+    for (const [ms, m1] of moves) {
+      const mmPerSec = (Math.abs(m1) / (2032 / 25.4)) / (ms / 1000);
+      expect(mmPerSec).toBeLessThanOrEqual(25 + 0.5);
+    }
   });
 });
 

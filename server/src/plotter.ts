@@ -130,12 +130,19 @@ export class Plotter {
   async home(opts: PlotOptions) {
     await this.penUp(opts);
     await this.setFeed(opts.travelSpeedMmPerSec * 60);
-    await this.moveToPage(0, 0, opts);
+    // Homing is a standalone travel too: at rest at both ends, and historically
+    // the move that stalled the machine outright.
+    await this.moveToPage(0, 0, opts, "ramped");
   }
 
-  private async moveToPage(xMm: number, yMm: number, opts: PlotOptions) {
+  private async moveToPage(
+    xMm: number,
+    yMm: number,
+    opts: PlotOptions,
+    profile: "continuous" | "ramped" = "continuous",
+  ) {
     const [mx, my] = toMachineCoords(xMm, yMm, opts);
-    await this.device.moveTo(mx, my);
+    await this.device.moveTo(mx, my, undefined, profile);
     this.currentXmm = xMm;
     this.currentYmm = yMm;
   }
@@ -210,7 +217,12 @@ export class Plotter {
 
         const start = clampToPage(pl[0], opts);
         await this.setFeed(opts.travelSpeedMmPerSec * 60);
-        await this.moveToPage(start.x, start.y, opts);
+        // A travel stands alone: the pen is up, the carriage is at rest, and it
+        // comes to rest again before the pen drops. Drivers without firmware
+        // acceleration planning need to ramp it, or they lose steps getting up
+        // to travel speed. Drawn segments below stay continuous — the engine has
+        // already subdivided them and they flow into one another.
+        await this.moveToPage(start.x, start.y, opts, "ramped");
 
         await this.penDown(opts);
         await this.setFeed(opts.drawSpeedMmPerSec * 60);

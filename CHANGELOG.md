@@ -15,6 +15,20 @@ below, because they change what the plotter physically does. Only tagged
 ## [Unreleased]
 
 ### Fixed
+- **AxiDraw/EBB: pen-up travels now accelerate, fixing plots that finished out of
+  position.** An `SM` move runs at constant velocity, and a travel was issued as a
+  single command, so the carriage was asked to reach travel speed instantly from a
+  standstill. The motors could not, and quietly lost steps. Measured on an AxiDraw
+  V3/A3: a plot whose travels ran at the default 80 mm/s finished **1.12 mm** out
+  of position, repeatably, while every drawn stroke was perfect; the same plot at
+  40 mm/s travel came back within 0.1 mm. The board's own step counter agreed with
+  the host in both cases, so the steps were issued and the motors did not take
+  them. Travels (and homing) are now planned as a trapezoid and emitted as several
+  `SM` segments, so speed climbs and falls in steps small enough for the motors to
+  follow. Drawn strokes are unchanged. **Blessed golden change:** every EBB golden
+  now shows a travel as an accelerate/cruise/decelerate sequence instead of one
+  move. Step totals per travel are identical, so plotted geometry is unchanged.
+  DrawCore goldens are untouched — Grbl plans its own acceleration.
 - "Go to origin" now uses the operator's pen and speed settings. `POST /api/home`
   took no options, so the engine fell back to the shipped defaults: the pen rose
   to the default servo height rather than the configured one, and the travel ran

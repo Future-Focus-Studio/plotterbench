@@ -1376,10 +1376,20 @@ export default function App() {
       flipX,
       flipY,
       swapXY,
-      optimizePaths,
-      reversePaths,
+      // Calibration patterns are plotted exactly as authored: optimization
+      // reorders and merges strokes, and reverse flips them end to end, but a
+      // calibration pattern encodes its measurement in the draw ORDER. The
+      // accuracy probe draws a registration "+" first and its matching "x" last
+      // at the same point, so the offset between them reads out position drift
+      // over the run — reorder those two strokes and the measurement is silently
+      // meaningless. Same reasoning as forcing the page offsets to 0 above: while
+      // a pattern is active, the geometry must reach the machine verbatim. The
+      // user's own settings are untouched and the checkboxes still show them;
+      // only what is sent is overridden.
+      optimizePaths: testPatternOn ? false : optimizePaths,
+      reversePaths: testPatternOn ? false : reversePaths,
     }),
-    [pageW, pageH, displayOffsetX, displayOffsetY, displayParsed, displayWidthMm, drawSpeed, travelSpeed, penDownDelayMs, penUpDelayMs, penUpZ, penDownZ, penSpeedMmPerMin, penUpPercent, penDownPercent, flipX, flipY, swapXY, optimizePaths, reversePaths]
+    [pageW, pageH, displayOffsetX, displayOffsetY, displayParsed, displayWidthMm, drawSpeed, travelSpeed, penDownDelayMs, penUpDelayMs, penUpZ, penDownZ, penSpeedMmPerMin, penUpPercent, penDownPercent, flipX, flipY, swapXY, optimizePaths, reversePaths, testPatternOn]
   );
 
   // ---- Setups (plotfiles) ----
@@ -1463,7 +1473,13 @@ export default function App() {
     try {
       if (nameModal.mode === "save") {
         if (!visibleSvg) { setStatus({ msg: "No visible content to save", kind: "warn" }); setNameModal(null); return; }
-        await api.createSetup({ name, sourceFilename: fileName, svg: visibleSvg, options: plotOptions });
+        // Persist the user's real optimize/reverse preferences, not the values a
+        // calibration pattern forces off in plotOptions. A saved setup records
+        // what the user chose; the calibration override applies to plotting.
+        await api.createSetup({
+          name, sourceFilename: fileName, svg: visibleSvg,
+          options: { ...plotOptions, optimizePaths, reversePaths },
+        });
       } else {
         await api.updateSetup(nameModal.id!, { name });
       }
@@ -2140,7 +2156,11 @@ export default function App() {
                 checked={optimizePaths} onChange={(e) => setOptimizePaths(e.target.checked)} disabled={plotActive || !displayParsed} />
             </div>
           </div>
-          {displayParsed && optimizePaths && (
+          {testPatternOn ? (
+            <div className="optimize-summary">
+              <div className="muted">Optimization disabled during calibration plots</div>
+            </div>
+          ) : displayParsed && optimizePaths && (
             <div className="optimize-summary">
               {optimizeLoading && !optimizeStats && <div className="muted">Analyzing…</div>}
               {optimizeStats && <OptimizeSummary stats={optimizeStats} />}

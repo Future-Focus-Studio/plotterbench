@@ -14,6 +14,51 @@ below, because they change what the plotter physically does. Only tagged
 
 ## [Unreleased]
 
+_Nothing yet. Add entries here as work lands; they move under a new version
+heading when the next release is tagged._
+
+## [0.2.0] - 2026-08-14
+
+Durable setups, a resumable plot, and an AxiDraw accuracy fix.
+
+### Added
+- **Plotfiles — durable setups saved on disk.** A setup is a named plotfile
+  holding the SVG plus every plot option, stored under the server's data
+  directory. Save the current setup, then list, load, rename, duplicate, or
+  delete setups from a new panel in the app. Setups survive a browser reload and
+  a server restart.
+- **The server owns the active plot.** A running plot is a durable, server-side
+  handle rather than browser state, snapshotting the setup's options and baked
+  geometry when it starts — so editing or deleting the underlying setup cannot
+  shift stroke indices mid-plot, and a reload no longer loses track of a plot in
+  progress.
+- **Resume a plot from any instruction.** Click a row in the Instructions list to
+  pin it as the start point. The pre-plot confirmation then asks you to place the
+  pen over that segment's start rather than at the origin, and plotting continues
+  in the original page frame, so the remaining strokes register with what is
+  already on paper. This is the manual recovery path for a pen that ran dry, a
+  skipped line, or a cancelled run.
+- **Two AxiDraw diagnostic calibration patterns**, "Accuracy probe" and "Drift
+  localization", for measuring positional drift over a run. Both draw a
+  registration mark at the start and again at the end of the plot, so the offset
+  between them is the machine's accumulated error.
+- **`GET /api/step-audit`** compares the firmware's own step counter with the
+  host's tracked position. Agreement proves every commanded step was issued, which
+  separates a command-path fault from a mechanical one. Implemented for the EBB;
+  drivers whose firmware has no counter report 501.
+- An SVG analysis overlay on file load (prototype), and an elapsed wall-clock
+  timer in the plot progress readout.
+
+### Changed
+- **Calibration plots now ignore the Optimize paths and Reverse toggles.** A
+  calibration pattern encodes its measurement in the draw order, and both options
+  reorder strokes, so a calibration print could come out silently meaningless.
+  Your settings are not modified and the checkboxes still show them.
+- The Optimize paths toggle is always visible, disabled until an SVG loads,
+  rather than appearing and disappearing.
+- The Vite dev server moved to port 27465.
+- Added SVGO third-party license notices, ahead of the optimize-SVG feature.
+
 ### Fixed
 - **AxiDraw/EBB: pen-up travels now accelerate, fixing plots that finished out of
   position.** An `SM` move runs at constant velocity, and a travel was issued as a
@@ -79,5 +124,6 @@ Baseline release. Source-available core: drop an SVG, set the page, plot.
 - Headless capture harness with committed protocol golden files and re-render
   fidelity checks as the Layer-A software-QA gate.
 
-[Unreleased]: https://github.com/Future-Focus-Studio/plotterbench/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/Future-Focus-Studio/plotterbench/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/Future-Focus-Studio/plotterbench/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/Future-Focus-Studio/plotterbench/releases/tag/v0.1.0

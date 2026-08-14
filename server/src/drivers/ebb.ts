@@ -42,12 +42,12 @@ const MAX_STEP_RATE = 24.995;
 
 // The AxiDraw mechanism tops out around 220 mm/s in 16X mode. We hard-cap a
 // little under that: it physically cannot move faster, and asking for more only
-// pins the steppers at their limit. IMPORTANT: this is the *top* speed, reachable
-// only with acceleration ramping — which this driver does not yet do. Until it
-// does, sustained speeds anywhere near this cap from a standstill will stall the
-// motors. Real-world speeds should stay well below it (draw ≲75, travel ≲150
-// mm/s). The cap exists to stop a fat-fingered value from endangering hardware,
-// NOT as a usable operating speed.
+// pins the steppers at their limit. IMPORTANT: this is the *top* speed, and it
+// is not a usable operating speed. Travel moves now ramp (see the ramp constants
+// below), so they no longer stall from a standstill, but drawn segments are still
+// issued at constant velocity and a draw speed near this cap will lose steps.
+// Real-world speeds belong well below it. The cap exists to stop a fat-fingered
+// value from endangering hardware.
 const MAX_XY_SPEED_MM_PER_MIN = 200 * 60; // 200 mm/s
 
 // Pen-lift servo endpoints, in the EBB's servo-position units of 83.3 ns

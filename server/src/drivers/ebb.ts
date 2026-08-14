@@ -338,14 +338,20 @@ export class EBBDriver extends SerialTransport implements PlotterDriver {
    * Read-only: QS moves nothing.
    */
   async readStepAudit(): Promise<StepAudit> {
-    const reply = await this.send("QS", { timeoutMs: 2500 });
+    // QS answers with a data line AND a trailing OK, but the board terminates
+    // lines with "\n\r" while the reply parser frames on "\r\n", so the two
+    // arrive merged as a single frame ("0,0\n\rOK") and no bare OK is ever seen.
+    // Resolve on the first line instead, exactly as the version query does, and
+    // read the numbers off the front of it.
+    const reply = await this.send("QS", { expectOk: false, timeoutMs: 2500 });
     const line = reply.join(" ").trim();
-    const parts = line.split(",").map((p) => Number(p.trim()));
-    if (parts.length < 2 || parts.some((n) => !Number.isFinite(n))) {
+    const match = /^\s*(-?\d+)\s*,\s*(-?\d+)/.exec(line);
+    if (!match) {
       throw new Error(`Unexpected QS reply: ${JSON.stringify(line)}`);
     }
 
-    const [deviceM1, deviceM2] = parts;
+    const deviceM1 = Number(match[1]);
+    const deviceM2 = Number(match[2]);
     const dM1 = deviceM1 - this.motor1Steps;
     const dM2 = deviceM2 - this.motor2Steps;
     // Inverse of the H-bot transform in moveTo: X follows (M1+M2)/2, Y follows

@@ -18,20 +18,20 @@ import {
   parsePlotOptions,
   PenSchema,
   PlotOptionsBodySchema,
-  SetupCreateSchema,
-  SetupUpdateSchema,
+  ProjectCreateSchema,
+  ProjectUpdateSchema,
   SvgFieldSchema,
 } from "../../shared/schema.js";
-import { ActivePlot, PlotOptions, Point, PLOTFILE_FORMAT_VERSION } from "../../shared/types.js";
+import { ActivePlot, PlotOptions, Point, PROJECT_FORMAT_VERSION } from "../../shared/types.js";
 import {
-  createSetup,
-  deleteSetup,
-  duplicateSetup,
-  listSetups,
-  readSetup,
+  createProject,
+  deleteProject,
+  duplicateProject,
+  listProjects,
+  readProject,
   readState,
   saveScratchSetup,
-  updateSetup,
+  updateProject,
   writeState,
 } from "./store/index.js";
 import { advanceActivePlot, referencePointFor } from "./active-plot.js";
@@ -39,7 +39,7 @@ import { advanceActivePlot, referencePointFor } from "./active-plot.js";
 const PORT = parseInt(process.env.PORT || "49787", 10);
 // Bind to loopback only by default. This server has no auth and /api/plot
 // drives physical motors, so it must not be reachable from the local network.
-// HOST can be overridden for advanced setups, but the safe default is enforced
+// HOST can be overridden for advanced projects, but the safe default is enforced
 // in code, not just documented.
 const HOST = process.env.HOST || "127.0.0.1";
 const IS_PROD = process.env.NODE_ENV === "production";
@@ -84,13 +84,13 @@ let originEstablished = false;
 // The single plot the server is currently driving, or null. The in-memory copy
 // is the source of truth — a UI reload / WS-drop is answered from here — and it
 // is mirrored to state.json as the durable backup that survives a process
-// restart/crash. It snapshots the setup's options + baked geometry at start, so
-// editing/deleting the underlying setup can't shift stroke indices mid-plot.
+// restart/crash. It snapshots the project's options + baked geometry at start, so
+// editing/deleting the underlying project can't shift stroke indices mid-plot.
 // Recovering a persisted activePlot on startup is not yet implemented.
 let activePlot: ActivePlot | null = null;
 // Synchronous reservation held from passing the /api/plot guard until plot()
 // has flipped `running` true. Closes the TOCTOU window across the `await` that
-// bakes the scratch setup, so two racing requests can't both start / clobber.
+// bakes the scratch project, so two racing requests can't both start / clobber.
 let plotStarting = false;
 
 /**
@@ -154,11 +154,11 @@ let stateWriteChain: Promise<void> = Promise.resolve();
 /** Queue a serialized, atomic write of the current activePlot to state.json.
  *  Chained (order-preserving) and snapshotted so overlapping progress ticks
  *  can't write a half-mutated object. Skips deep re-validation on the hot path
- *  — `activePlot` is built from already-validated setup data. */
+ *  — `activePlot` is built from already-validated project data. */
 function persistActivePlot() {
   const snapshot: ActivePlot | null = activePlot ? { ...activePlot } : null;
   stateWriteChain = stateWriteChain
-    .then(() => writeState({ formatVersion: PLOTFILE_FORMAT_VERSION, activePlot: snapshot }, { validate: false }))
+    .then(() => writeState({ formatVersion: PROJECT_FORMAT_VERSION, activePlot: snapshot }, { validate: false }))
     .catch((err) => console.log(`[plot] state write failed: ${(err as Error).message}`));
 }
 
@@ -182,12 +182,12 @@ function applyProgress(p: PlotProgress) {
  * so both wire progress persistence + broadcasts identically. Does not send an
  * HTTP response — the caller owns that.
  */
-function beginPlot(baked: Point[][], plotOpts: PlotOptions, setupId: string) {
+function beginPlot(baked: Point[][], plotOpts: PlotOptions, projectId: string) {
   const count = baked.length;
   const startIndex = Math.max(0, Math.min(plotOpts.startPolylineIndex | 0, count));
   const now = new Date().toISOString();
   activePlot = {
-    setupId,
+    projectId,
     options: plotOpts,
     baked,
     status: "drawing",
@@ -229,7 +229,7 @@ async function recoverActivePlot() {
         referencePoint: ap.referencePoint ?? referencePointFor(ap.baked, ap.nextIndex),
       };
       persistActivePlot();
-      console.log(`[recover] resumable plot: setup=${ap.setupId} nextIndex=${ap.nextIndex}/${ap.baked.length}`);
+      console.log(`[recover] resumable plot: project=${ap.projectId} nextIndex=${ap.nextIndex}/${ap.baked.length}`);
     } else if (ap.status === "error") {
       activePlot = ap; // keep the failure visible; the UI can Cancel to clear it
     }
@@ -242,7 +242,7 @@ async function recoverActivePlot() {
 function activePlotSummary() {
   if (!activePlot) return null;
   return {
-    setupId: activePlot.setupId,
+    projectId: activePlot.projectId,
     status: activePlot.status,
     nextIndex: activePlot.nextIndex,
     paused: plotter.isPaused(),
@@ -519,16 +519,16 @@ app.post("/api/plot", async (req, res) => {
   console.log(
     `[plot] request: svgBytes=${req.body?.svg?.length ?? 0} connected=${driver.isOpen()} plotting=${plotter.isRunning()}`
   );
-  const setupId = typeof req.body?.setupId === "string" ? req.body.setupId : undefined;
+  const projectId = typeof req.body?.projectId === "string" ? req.body.projectId : undefined;
   const opts = parseOrReject(res, PlotOptionsBodySchema, req.body?.options);
   if (!opts) {
     console.log(`[plot] rejected: invalid options`);
     return;
   }
-  // svg is required for an ad-hoc plot; with a setupId the geometry comes from
-  // the stored setup, so svg may be omitted.
+  // svg is required for an ad-hoc plot; with a projectId the geometry comes from
+  // the stored project, so svg may be omitted.
   let svg: string | undefined;
-  if (!setupId) {
+  if (!projectId) {
     svg = parseOrReject(res, SvgFieldSchema, req.body?.svg);
     if (svg === undefined) {
       console.log(`[plot] rejected: invalid svg`);
@@ -546,21 +546,21 @@ app.post("/api/plot", async (req, res) => {
   plotStarting = true;
 
   try {
-    // Resolve the setup and the options its baked geometry belongs to. Loading
-    // an existing setup uses its own stored options (the baked was computed with
-    // them); an ad-hoc plot bakes+saves the scratch setup from the posted
-    // svg+options. Either way the plot references a real plotfile.
-    let setup;
+    // Resolve the project and the options its baked geometry belongs to. Loading
+    // an existing project uses its own stored options (the baked was computed with
+    // them); an ad-hoc plot bakes+saves the scratch project from the posted
+    // svg+options. Either way the plot references a real project.
+    let project;
     let plotOpts;
-    if (setupId) {
+    if (projectId) {
       try {
-        setup = await readSetup(setupId);
+        project = await readProject(projectId);
       } catch {
-        return res.status(404).json({ error: "setup not found" });
+        return res.status(404).json({ error: "project not found" });
       }
-      plotOpts = setup.options;
+      plotOpts = project.options;
     } else {
-      setup = await saveScratchSetup({
+      project = await saveScratchSetup({
         name: "Untitled plot",
         sourceFilename: typeof req.body?.sourceFilename === "string" ? req.body.sourceFilename : "",
         svg: svg!,
@@ -569,15 +569,15 @@ app.post("/api/plot", async (req, res) => {
       plotOpts = opts;
     }
 
-    const count = setup.baked.length;
-    console.log(`[plot] starting: setup=${setup.id} polylines=${count} startIndex=${Math.min(plotOpts.startPolylineIndex | 0, count)}`);
+    const count = project.baked.length;
+    console.log(`[plot] starting: project=${project.id} polylines=${count} startIndex=${Math.min(plotOpts.startPolylineIndex | 0, count)}`);
     if (count === 0) {
       console.log(`[plot] warning: SVG flattened to 0 polylines — nothing to draw`);
     }
-    res.json({ started: true, polylineCount: count, setupId: setup.id });
+    res.json({ started: true, polylineCount: count, projectId: project.id });
     // beginPlot establishes the durable snapshot and flips `running` true
     // synchronously, so the reservation can drop right after (in finally).
-    beginPlot(setup.baked, plotOpts, setup.id);
+    beginPlot(project.baked, plotOpts, project.id);
   } catch (err) {
     console.log(`[plot] failed to start: ${(err as Error).message}`);
     if (!res.headersSent) res.status(500).json({ error: (err as Error).message });
@@ -657,9 +657,9 @@ app.post("/api/resume-plot", (_req, res) => {
   try {
     const ap = activePlot;
     const plotOpts: PlotOptions = { ...ap.options, startPolylineIndex: ap.nextIndex };
-    console.log(`[resume-plot] setup=${ap.setupId} from ${ap.nextIndex}/${ap.baked.length}`);
-    res.json({ started: true, polylineCount: ap.baked.length, setupId: ap.setupId, startIndex: ap.nextIndex });
-    beginPlot(ap.baked, plotOpts, ap.setupId);
+    console.log(`[resume-plot] project=${ap.projectId} from ${ap.nextIndex}/${ap.baked.length}`);
+    res.json({ started: true, polylineCount: ap.baked.length, projectId: ap.projectId, startIndex: ap.nextIndex });
+    beginPlot(ap.baked, plotOpts, ap.projectId);
   } finally {
     plotStarting = false;
   }
@@ -682,77 +682,77 @@ app.get("/api/active-plot", (_req, res) => {
   res.json({ activePlot });
 });
 
-// ---------- Setups (plotfile) CRUD ----------
-// REST over the Phase A store. The scratch setup is hidden from listings by the
-// store; these routes let the UI save/load/manage named setups.
+// ---------- Projects (project) CRUD ----------
+// REST over the Phase A store. The scratch project is hidden from listings by the
+// store; these routes let the UI save/load/manage named projects.
 //
-// Gated behind FEATURES.plotfiles, which is off for the 0.2.0 release: the
+// Gated behind FEATURES.projects, which is off for the 0.2.0 release: the
 // feature is unfinished, so it must not be reachable even though the code ships.
 // The guard runs ahead of every route below, so a client that calls one anyway
 // gets a 404 rather than a partially working feature.
-app.use("/api/setups", (_req, res, next) => {
-  if (!FEATURES.plotfiles) return res.status(404).json({ error: "not found" });
+app.use("/api/projects", (_req, res, next) => {
+  if (!FEATURES.projects) return res.status(404).json({ error: "not found" });
   next();
 });
 
-app.get("/api/setups", async (_req, res) => {
+app.get("/api/projects", async (_req, res) => {
   try {
-    res.json({ setups: await listSetups() });
+    res.json({ projects: await listProjects() });
   } catch (err) {
     res.status(500).json({ error: (err as Error).message });
   }
 });
 
-app.get("/api/setups/:id", async (req, res) => {
+app.get("/api/projects/:id", async (req, res) => {
   try {
-    res.json(await readSetup(req.params.id));
+    res.json(await readProject(req.params.id));
   } catch {
-    res.status(404).json({ error: "setup not found" });
+    res.status(404).json({ error: "project not found" });
   }
 });
 
 // Just the geometry + page size for a thumbnail — keeps the svg off the wire.
-app.get("/api/setups/:id/baked", async (req, res) => {
+app.get("/api/projects/:id/baked", async (req, res) => {
   try {
-    const s = await readSetup(req.params.id);
+    const s = await readProject(req.params.id);
     res.json({ baked: s.baked, pageWidthMm: s.options.pageWidthMm, pageHeightMm: s.options.pageHeightMm });
   } catch {
-    res.status(404).json({ error: "setup not found" });
+    res.status(404).json({ error: "project not found" });
   }
 });
 
-app.post("/api/setups", async (req, res) => {
-  const body = parseOrReject(res, SetupCreateSchema, req.body);
+app.post("/api/projects", async (req, res) => {
+  const body = parseOrReject(res, ProjectCreateSchema, req.body);
   if (!body) return;
   try {
-    res.json(await createSetup(body));
+    res.json(await createProject(body));
   } catch (err) {
     res.status(500).json({ error: (err as Error).message });
   }
 });
 
-app.patch("/api/setups/:id", async (req, res) => {
-  const body = parseOrReject(res, SetupUpdateSchema, req.body);
+app.patch("/api/projects/:id", async (req, res) => {
+  const body = parseOrReject(res, ProjectUpdateSchema, req.body);
   if (!body) return;
   try {
-    res.json(await updateSetup(req.params.id, body));
+    res.json(await updateProject(req.params.id, body));
   } catch {
-    // updateSetup reads the existing file first; a missing/corrupt one throws.
-    res.status(404).json({ error: "setup not found" });
+    // updateProject reads the existing file first; a missing/corrupt one throws.
+    res.status(404).json({ error: "project not found" });
   }
 });
 
-app.post("/api/setups/:id/duplicate", async (req, res) => {
+app.post("/api/projects/:id/duplicate", async (req, res) => {
   try {
-    res.json(await duplicateSetup(req.params.id));
+    res.json(await duplicateProject(req.params.id));
   } catch {
-    res.status(404).json({ error: "setup not found" });
+    res.status(404).json({ error: "project not found" });
   }
 });
 
-app.delete("/api/setups/:id", async (req, res) => {
+app.delete("/api/projects/:id", async (req, res) => {
   try {
-    await deleteSetup(req.params.id);
+    await deleteProject(req.params.id);
     res.json({ ok: true });
   } catch (err) {
     res.status(500).json({ error: (err as Error).message });

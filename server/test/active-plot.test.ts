@@ -6,7 +6,7 @@ const NOW = "2026-07-13T12:00:00.000Z";
 
 function base(): ActivePlot {
   return {
-    setupId: "s1",
+    projectId: "s1",
     options: DEFAULT_PLOT_OPTIONS,
     baked: [
       [{ x: 0, y: 0 }, { x: 1, y: 0 }],

@@ -1,6 +1,6 @@
-// Resolves where plotfiles live on disk. This is the server's first-ever
+// Resolves where projects live on disk. This is the server's first-ever
 // persistent-storage location, so it establishes the convention:
-//   <dataDir>/setups/<id>.json   — the setup collection (one file per plotfile)
+//   <dataDir>/projects/<id>.json   — the project collection (one file per project)
 //   <dataDir>/state.json         — the singleton active-plot state
 //
 // The directory is resolved fresh on every call (never cached at module load)
@@ -15,7 +15,7 @@ import fs from "node:fs";
 const APP_DIR_NAME = "Plotterbench";
 
 /**
- * The plotfiles data directory: `PLOTTERBENCH_DATA_DIR` if set, else the
+ * The projects data directory: `PLOTTERBENCH_DATA_DIR` if set, else the
  * OS-conventional app-data location.
  */
 export function resolveDataDir(): string {
@@ -39,14 +39,14 @@ function defaultDataDir(): string {
 }
 
 export function setupsDir(): string {
-  return path.join(resolveDataDir(), "setups");
+  return path.join(resolveDataDir(), "projects");
 }
 
 export function stateFilePath(): string {
   return path.join(resolveDataDir(), "state.json");
 }
 
-/** Create `<dataDir>/setups/` (and thus the data dir) if it doesn't exist. */
+/** Create `<dataDir>/projects/` (and thus the data dir) if it doesn't exist. */
 export async function ensureDataDir(): Promise<void> {
   await fs.promises.mkdir(setupsDir(), { recursive: true });
 }

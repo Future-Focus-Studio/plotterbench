@@ -12,14 +12,14 @@ import type {
   ActivePlotStatus,
   OptimizeStats,
   PlotOptions,
-  PlotSetup,
-  PlotSetupSummary,
+  Project,
+  ProjectSummary,
   Point,
   PortInfo,
   WsEvent,
 } from "@shared/types.js";
 
-/** Fields a client sends to create/update a setup (server bakes the rest). */
+/** Fields a client sends to create/update a project (server bakes the rest). */
 export interface SetupInput {
   name: string;
   sourceFilename?: string;
@@ -30,7 +30,7 @@ export type SetupPatch = Partial<SetupInput>;
 
 /** The activePlot summary carried by /api/status (no heavy `baked` payload). */
 export interface ActivePlotInfo {
-  setupId: string;
+  projectId: string;
   status: ActivePlotStatus;
   nextIndex: number;
   paused: boolean;
@@ -75,7 +75,7 @@ export interface PlotterApi {
   pause(): Promise<{ ok: true }>;
   resume(): Promise<{ ok: true }>;
 
-  // Active-plot recovery / resume (plotfiles Phase D).
+  // Active-plot recovery / resume (projects Phase D).
   status(): Promise<StatusResponse>;
   /** Full active-plot snapshot incl. `baked` — for overlay rehydration on reload. */
   activePlot(): Promise<{ activePlot: ActivePlot | null }>;
@@ -87,14 +87,14 @@ export interface PlotterApi {
   optimize(svg: string): Promise<{ stats: OptimizeStats }>;
   plan(svg: string, options: PlotOptions): Promise<{ polylines: { x: number; y: number }[][] }>;
 
-  // Setups (plotfiles). Save/load/manage named plot documents.
-  listSetups(): Promise<{ setups: PlotSetupSummary[] }>;
-  getSetup(id: string): Promise<PlotSetup>;
-  getSetupBaked(id: string): Promise<{ baked: { x: number; y: number }[][]; pageWidthMm: number; pageHeightMm: number }>;
-  createSetup(body: SetupInput): Promise<PlotSetup>;
-  updateSetup(id: string, patch: SetupPatch): Promise<PlotSetup>;
-  duplicateSetup(id: string): Promise<PlotSetup>;
-  deleteSetup(id: string): Promise<{ ok: true }>;
+  // Projects (projects). Save/load/manage named plot documents.
+  listProjects(): Promise<{ projects: ProjectSummary[] }>;
+  getProject(id: string): Promise<Project>;
+  getProjectBaked(id: string): Promise<{ baked: { x: number; y: number }[][]; pageWidthMm: number; pageHeightMm: number }>;
+  createProject(body: SetupInput): Promise<Project>;
+  updateProject(id: string, patch: SetupPatch): Promise<Project>;
+  duplicateProject(id: string): Promise<Project>;
+  deleteProject(id: string): Promise<{ ok: true }>;
 }
 
 /** Subscribe to server-pushed events; returns an unsubscribe function. */
@@ -150,13 +150,13 @@ export function createHttpTransport(): Transport {
     resumePlot: () => req("/api/resume-plot", { method: "POST" }),
     optimize: (svg) => req("/api/optimize", { method: "POST", body: JSON.stringify({ svg }) }),
     plan: (svg, options) => req("/api/plan", { method: "POST", body: JSON.stringify({ svg, options }) }),
-    listSetups: () => req("/api/setups"),
-    getSetup: (id) => req(`/api/setups/${encodeURIComponent(id)}`),
-    getSetupBaked: (id) => req(`/api/setups/${encodeURIComponent(id)}/baked`),
-    createSetup: (body) => req("/api/setups", { method: "POST", body: JSON.stringify(body) }),
-    updateSetup: (id, patch) => req(`/api/setups/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(patch) }),
-    duplicateSetup: (id) => req(`/api/setups/${encodeURIComponent(id)}/duplicate`, { method: "POST" }),
-    deleteSetup: (id) => req(`/api/setups/${encodeURIComponent(id)}`, { method: "DELETE" }),
+    listProjects: () => req("/api/projects"),
+    getProject: (id) => req(`/api/projects/${encodeURIComponent(id)}`),
+    getProjectBaked: (id) => req(`/api/projects/${encodeURIComponent(id)}/baked`),
+    createProject: (body) => req("/api/projects", { method: "POST", body: JSON.stringify(body) }),
+    updateProject: (id, patch) => req(`/api/projects/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(patch) }),
+    duplicateProject: (id) => req(`/api/projects/${encodeURIComponent(id)}/duplicate`, { method: "POST" }),
+    deleteProject: (id) => req(`/api/projects/${encodeURIComponent(id)}`, { method: "DELETE" }),
   };
 
   const subscribe: EventSubscribe = (onMessage) => {

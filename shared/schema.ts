@@ -78,12 +78,12 @@ export const PenSchema = z.object({
 });
 
 // ---------------------------------------------------------------------------
-// Plotfiles validation (see shared/types.ts).
-// Every setup/state file is validated on read, so a corrupt or hand-edited file
+// Projects validation (see shared/types.ts).
+// Every project/state file is validated on read, so a corrupt or hand-edited file
 // is rejected rather than silently feeding bad geometry to the motors. Array
 // bounds are deliberately generous — a real plot never approaches them; they
 // only stop pathological/garbage files. The nested options reuse
-// PlotOptionsSchema so setups inherit the same hardware-safety bounds.
+// PlotOptionsSchema so projects inherit the same hardware-safety bounds.
 // ---------------------------------------------------------------------------
 
 /** Cap on baked geometry, generous enough to never reject a legitimate plot. */
@@ -94,7 +94,7 @@ const PointSchema = z.object({ x: z.number().finite(), y: z.number().finite() })
 const PolylineSchema = z.array(PointSchema).max(MAX_POINTS_PER_POLYLINE);
 const BakedSchema = z.array(PolylineSchema).max(MAX_POLYLINES);
 
-export const PlotSetupSchema = z.object({
+export const ProjectSchema = z.object({
   formatVersion: z.number().int(),
   id: z.string().min(1),
   name: z.string(),
@@ -108,12 +108,12 @@ export const PlotSetupSchema = z.object({
 });
 
 /**
- * Header-only view of a setup for listing: validates the metadata but treats
+ * Header-only view of a project for listing: validates the metadata but treats
  * `baked` shallowly (array-of-arrays, contents unchecked) so listing many large
- * setups doesn't deep-validate millions of points. `passthrough` ignores the
+ * projects doesn't deep-validate millions of points. `passthrough` ignores the
  * heavy svg/options/full-baked fields we don't need for a summary.
  */
-export const PlotSetupHeaderSchema = z
+export const ProjectHeaderSchema = z
   .object({
     formatVersion: z.number().int(),
     id: z.string().min(1),
@@ -128,16 +128,16 @@ export const PlotSetupHeaderSchema = z
   })
   .passthrough();
 
-/** Body for POST /api/setups (create). */
-export const SetupCreateSchema = z.object({
+/** Body for POST /api/projects (create). */
+export const ProjectCreateSchema = z.object({
   name: z.string().min(1).max(200),
   sourceFilename: z.string().max(500).optional(),
   svg: SvgFieldSchema,
   options: PlotOptionsBodySchema,
 });
 
-/** Body for PATCH /api/setups/:id (rename / re-save). All fields optional. */
-export const SetupUpdateSchema = z.object({
+/** Body for PATCH /api/projects/:id (rename / re-save). All fields optional. */
+export const ProjectUpdateSchema = z.object({
   name: z.string().min(1).max(200).optional(),
   sourceFilename: z.string().max(500).optional(),
   svg: SvgFieldSchema.optional(),
@@ -145,7 +145,7 @@ export const SetupUpdateSchema = z.object({
 });
 
 export const ActivePlotSchema = z.object({
-  setupId: z.string().min(1),
+  projectId: z.string().min(1),
   options: PlotOptionsSchema,
   baked: BakedSchema,
   status: z.enum(["drawing", "paused", "done", "cancelled", "error"]),

@@ -43,12 +43,12 @@ A resumable plot and an AxiDraw accuracy fix.
   timer in the plot progress readout.
 
 ### Not in this release
-- **Saving and reopening projects (plotfiles) is present in the code but switched
-  off**, behind `FEATURES.plotfiles` in `shared/features.ts`. The store, the file
-  format, and the REST layer all work, but the feature is unfinished — there is no
-  export or import, so a saved project cannot move between machines. The Project
-  panel is hidden and every `/api/setups` route answers 404. Shipping half of it
-  would set an expectation a later release has to walk back.
+- **Saving and reopening projects is present in the code but switched off**,
+  behind `FEATURES.projects` in `shared/features.ts`. The store, the file format,
+  and the REST layer all work, but the feature is unfinished — there is no export
+  or import, so a saved project cannot move between machines. The Project panel is
+  hidden and every `/api/projects` route answers 404. Shipping half of it would set
+  an expectation a later release has to walk back.
 
 ### Changed
 - **Calibration plots now ignore the Optimize paths and Reverse toggles.** A

@@ -3,9 +3,9 @@
 // and re-exports the pieces the UI imports. Existing imports
 // (App.tsx, etc.) keep importing `api`, `openWs`, and the shared types from
 // "./api.js" unchanged.
-import type { ActivePlot, OptimizeStats, PlotOptions, PlotSetup, PlotSetupSummary, PortInfo, WsEvent } from "@shared/types.js";
+import type { ActivePlot, OptimizeStats, PlotOptions, Project, ProjectSummary, PortInfo, WsEvent } from "@shared/types.js";
 import { selectTransport } from "./transport.js";
-export type { ActivePlot, OptimizeStats, PlotOptions, PlotSetup, PlotSetupSummary, PortInfo, WsEvent };
+export type { ActivePlot, OptimizeStats, PlotOptions, Project, ProjectSummary, PortInfo, WsEvent };
 export type { ActivePlotInfo, PlotterApi, SetupInput, SetupPatch, StatusResponse, Transport } from "./transport.js";
 
 const transport = selectTransport();

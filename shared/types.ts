@@ -130,7 +130,7 @@ export type WsEvent =
     };
 
 // ---------------------------------------------------------------------------
-// Plotfiles (durable setups + active-plot state).
+// Projects (durable projects + active-plot state).
 // These types are the on-disk contract shared by the OSS server's store module
 // (server/src/store) and the sibling Electron app, so they live here with the
 // rest of the cross-boundary types. Kept dependency-free; the matching runtime
@@ -141,21 +141,21 @@ export type WsEvent =
 export type Point = { x: number; y: number };
 
 /**
- * Version stamped into every plotfile and the state file. Bump when the on-disk
+ * Version stamped into every project and the state file. Bump when the on-disk
  * shape changes so a future load can migrate rather than mis-parse.
  */
-export const PLOTFILE_FORMAT_VERSION = 1;
+export const PROJECT_FORMAT_VERSION = 1;
 
 /**
  * A saved plot "document": the source SVG, the settings, and the baked page-mm
- * instruction list derived from them. Self-contained, so a single setup file is
+ * instruction list derived from them. Self-contained, so a single project file is
  * also the unit of export/share. `baked` is the output of `planPolylines` —
  * transform → optimize → reverse → clamp, matching what the plot loop draws
  * (subdivision is applied per-segment at plot time and is deliberately not
  * baked in). `contentHash` is a stable hash over `svg + options` used to skip
  * re-baking when nothing relevant changed.
  */
-export interface PlotSetup {
+export interface Project {
   formatVersion: number;
   id: string;
   name: string;
@@ -168,8 +168,8 @@ export interface PlotSetup {
   contentHash: string;
 }
 
-/** Lightweight setup listing (no svg/baked payload) for a browser UI. */
-export interface PlotSetupSummary {
+/** Lightweight project listing (no svg/baked payload) for a browser UI. */
+export interface ProjectSummary {
   id: string;
   name: string;
   sourceFilename: string;
@@ -186,13 +186,13 @@ export type ActivePlotStatus = "drawing" | "paused" | "done" | "cancelled" | "er
 
 /**
  * The single plot the server is currently driving (or last drove). It snapshots
- * the setup's `options` + `baked` at run-start, so editing or deleting the
- * underlying setup can never shift stroke indices under a plot in flight. The
+ * the project's `options` + `baked` at run-start, so editing or deleting the
+ * underlying project can never shift stroke indices under a plot in flight. The
  * in-memory copy is the source of truth; this shape is what gets persisted to
  * state.json as the durable backup that survives a process restart/crash.
  */
 export interface ActivePlot {
-  setupId: string;
+  projectId: string;
   options: PlotOptions;
   baked: Point[][];
   status: ActivePlotStatus;

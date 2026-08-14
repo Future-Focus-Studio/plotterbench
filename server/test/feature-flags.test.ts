@@ -3,7 +3,7 @@ import type { Server } from "node:http";
 
 import { FEATURES } from "@shared/features.js";
 
-// Plotfiles are code-complete but unfinished as a feature, so 0.2.0 ships with
+// Projects are code-complete but unfinished as a feature, so 0.2.0 ships with
 // them switched off. "Off" has to mean unreachable, not merely unclickable: a
 // hidden button is not a disabled feature if the routes still answer.
 //
@@ -30,28 +30,28 @@ afterAll(async () => {
   await new Promise<void>((resolve) => server.close(() => resolve()));
 });
 
-describe("FEATURES.plotfiles", () => {
+describe("FEATURES.projects", () => {
   it("is off for this release", () => {
     // A deliberate tripwire. Turning the feature on is a decision, and it should
     // fail here first so the changelog and the release notes get updated too.
-    expect(FEATURES.plotfiles).toBe(false);
+    expect(FEATURES.projects).toBe(false);
   });
 });
 
-describe("setups endpoints while plotfiles are off", () => {
+describe("projects endpoints while projects are off", () => {
   const routes: [string, string][] = [
-    ["GET", "/api/setups"],
-    ["GET", "/api/setups/anything"],
-    ["GET", "/api/setups/anything/baked"],
-    ["POST", "/api/setups"],
-    ["PATCH", "/api/setups/anything"],
-    ["POST", "/api/setups/anything/duplicate"],
-    ["DELETE", "/api/setups/anything"],
+    ["GET", "/api/projects"],
+    ["GET", "/api/projects/anything"],
+    ["GET", "/api/projects/anything/baked"],
+    ["POST", "/api/projects"],
+    ["PATCH", "/api/projects/anything"],
+    ["POST", "/api/projects/anything/duplicate"],
+    ["DELETE", "/api/projects/anything"],
   ];
 
   for (const [method, route] of routes) {
     it(`${method} ${route} is not found`, async () => {
-      if (FEATURES.plotfiles) return; // Feature is on; this contract does not apply.
+      if (FEATURES.projects) return; // Feature is on; this contract does not apply.
       const res = await fetch(`${BASE}${route}`, {
         method,
         headers: { "content-type": "application/json" },
@@ -62,7 +62,7 @@ describe("setups endpoints while plotfiles are off", () => {
   }
 
   it("leaves the rest of the API working", async () => {
-    // The guard is scoped to /api/setups. The active plot in particular is
+    // The guard is scoped to /api/projects. The active plot in particular is
     // internal plumbing that the plot lifecycle and resume both depend on, and
     // it must keep answering.
     const status = await fetch(`${BASE}/api/status`);

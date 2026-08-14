@@ -4,12 +4,12 @@ import os from "node:os";
 import path from "node:path";
 import { DEFAULT_PLOT_OPTIONS } from "@shared/types.js";
 import {
-  createSetup,
-  readSetup,
-  listSetups,
-  updateSetup,
-  deleteSetup,
-  duplicateSetup,
+  createProject,
+  readProject,
+  listProjects,
+  updateProject,
+  deleteProject,
+  duplicateProject,
   saveScratchSetup,
   readState,
   writeState,
@@ -32,27 +32,27 @@ afterEach(async () => {
   await fs.promises.rm(dir, { recursive: true, force: true });
 });
 
-describe("plotfiles store", () => {
+describe("projects store", () => {
   it("resolves the data dir from PLOTTERBENCH_DATA_DIR", () => {
     expect(resolveDataDir()).toBe(path.resolve(dir));
   });
 
-  it("round-trips a setup through create → read", async () => {
-    const created = await createSetup({ name: "Square", sourceFilename: "sq.svg", svg: SVG, options: DEFAULT_PLOT_OPTIONS });
+  it("round-trips a project through create → read", async () => {
+    const created = await createProject({ name: "Square", sourceFilename: "sq.svg", svg: SVG, options: DEFAULT_PLOT_OPTIONS });
     expect(created.id).toMatch(/[A-Za-z0-9-]+/);
     expect(created.baked.length).toBeGreaterThan(0);
     expect(created.contentHash).toHaveLength(64);
 
-    const read = await readSetup(created.id);
+    const read = await readProject(created.id);
     expect(read).toEqual(created);
-    // The setup file physically exists under setups/.
-    expect(fs.existsSync(path.join(dir, "setups", `${created.id}.json`))).toBe(true);
+    // The project file physically exists under projects/.
+    expect(fs.existsSync(path.join(dir, "projects", `${created.id}.json`))).toBe(true);
   });
 
-  it("lists setups newest-first as summaries", async () => {
-    const a = await createSetup({ name: "A", svg: SVG, options: DEFAULT_PLOT_OPTIONS });
-    const b = await createSetup({ name: "B", svg: SVG, options: DEFAULT_PLOT_OPTIONS });
-    const summaries = await listSetups();
+  it("lists projects newest-first as summaries", async () => {
+    const a = await createProject({ name: "A", svg: SVG, options: DEFAULT_PLOT_OPTIONS });
+    const b = await createProject({ name: "B", svg: SVG, options: DEFAULT_PLOT_OPTIONS });
+    const summaries = await listProjects();
     expect(summaries.map((s) => s.id).sort()).toEqual([a.id, b.id].sort());
     const one = summaries.find((s) => s.id === a.id)!;
     expect(one.polylineCount).toBe(a.baked.length);
@@ -62,53 +62,53 @@ describe("plotfiles store", () => {
   });
 
   it("re-bakes on an options change but not on a name-only change", async () => {
-    const created = await createSetup({ name: "S", svg: SVG, options: DEFAULT_PLOT_OPTIONS });
+    const created = await createProject({ name: "S", svg: SVG, options: DEFAULT_PLOT_OPTIONS });
 
-    const renamed = await updateSetup(created.id, { name: "Renamed" });
+    const renamed = await updateProject(created.id, { name: "Renamed" });
     expect(renamed.name).toBe("Renamed");
     expect(renamed.contentHash).toBe(created.contentHash);
     expect(renamed.baked).toEqual(created.baked);
 
-    const scaled = await updateSetup(created.id, { options: { ...DEFAULT_PLOT_OPTIONS, svgUnitsToMm: 2 } });
+    const scaled = await updateProject(created.id, { options: { ...DEFAULT_PLOT_OPTIONS, svgUnitsToMm: 2 } });
     expect(scaled.contentHash).not.toBe(created.contentHash);
     expect(JSON.stringify(scaled.baked)).not.toBe(JSON.stringify(created.baked));
   });
 
-  it("duplicates a setup with a fresh id and copied geometry", async () => {
-    const created = await createSetup({ name: "Orig", svg: SVG, options: DEFAULT_PLOT_OPTIONS });
-    const copy = await duplicateSetup(created.id);
+  it("duplicates a project with a fresh id and copied geometry", async () => {
+    const created = await createProject({ name: "Orig", svg: SVG, options: DEFAULT_PLOT_OPTIONS });
+    const copy = await duplicateProject(created.id);
     expect(copy.id).not.toBe(created.id);
     expect(copy.name).toBe("Copy of Orig");
     expect(copy.baked).toEqual(created.baked);
-    expect((await listSetups()).length).toBe(2);
+    expect((await listProjects()).length).toBe(2);
   });
 
-  it("deletes a setup", async () => {
-    const created = await createSetup({ name: "Doomed", svg: SVG, options: DEFAULT_PLOT_OPTIONS });
-    await deleteSetup(created.id);
-    expect((await listSetups()).length).toBe(0);
-    await expect(readSetup(created.id)).rejects.toThrow();
+  it("deletes a project", async () => {
+    const created = await createProject({ name: "Doomed", svg: SVG, options: DEFAULT_PLOT_OPTIONS });
+    await deleteProject(created.id);
+    expect((await listProjects()).length).toBe(0);
+    await expect(readProject(created.id)).rejects.toThrow();
   });
 
-  it("skips a malformed setup file in listings and throws on direct read", async () => {
-    const good = await createSetup({ name: "Good", svg: SVG, options: DEFAULT_PLOT_OPTIONS });
-    await fs.promises.writeFile(path.join(dir, "setups", "broken.json"), "{ not valid json", "utf8");
-    const summaries = await listSetups();
+  it("skips a malformed project file in listings and throws on direct read", async () => {
+    const good = await createProject({ name: "Good", svg: SVG, options: DEFAULT_PLOT_OPTIONS });
+    await fs.promises.writeFile(path.join(dir, "projects", "broken.json"), "{ not valid json", "utf8");
+    const summaries = await listProjects();
     expect(summaries.map((s) => s.id)).toEqual([good.id]);
   });
 
-  it("keeps a single overwritten scratch setup, hidden from listings", async () => {
+  it("keeps a single overwritten scratch project, hidden from listings", async () => {
     const first = await saveScratchSetup({ name: "Untitled plot", svg: SVG, options: DEFAULT_PLOT_OPTIONS });
     expect(first.id).toBe(SCRATCH_SETUP_ID);
     const second = await saveScratchSetup({ name: "Untitled plot", svg: SVG, options: { ...DEFAULT_PLOT_OPTIONS, svgUnitsToMm: 3 } });
     expect(second.id).toBe(SCRATCH_SETUP_ID);
     // One scratch file, overwritten — not two.
-    const files = await fs.promises.readdir(path.join(dir, "setups"));
+    const files = await fs.promises.readdir(path.join(dir, "projects"));
     expect(files.filter((f) => f === `${SCRATCH_SETUP_ID}.json`)).toHaveLength(1);
     // Excluded from the browser listing...
-    expect(await listSetups()).toHaveLength(0);
-    // ...but readable directly (activePlot.setupId points at it).
-    const read = await readSetup(SCRATCH_SETUP_ID);
+    expect(await listProjects()).toHaveLength(0);
+    // ...but readable directly (activePlot.projectId points at it).
+    const read = await readProject(SCRATCH_SETUP_ID);
     expect(read.options.svgUnitsToMm).toBe(3);
   });
 
@@ -118,7 +118,7 @@ describe("plotfiles store", () => {
       {
         formatVersion: 1,
         activePlot: {
-          setupId: scratch.id,
+          projectId: scratch.id,
           options: DEFAULT_PLOT_OPTIONS,
           baked: scratch.baked,
           status: "drawing",
@@ -131,7 +131,7 @@ describe("plotfiles store", () => {
       { validate: false },
     );
     const state = await readState();
-    expect(state.activePlot?.setupId).toBe(SCRATCH_SETUP_ID);
+    expect(state.activePlot?.projectId).toBe(SCRATCH_SETUP_ID);
     expect(state.activePlot?.status).toBe("drawing");
   });
 
@@ -139,11 +139,11 @@ describe("plotfiles store", () => {
     // No state.json yet → default with null activePlot.
     expect(await readState()).toEqual({ formatVersion: 1, activePlot: null });
 
-    const created = await createSetup({ name: "P", svg: SVG, options: DEFAULT_PLOT_OPTIONS });
+    const created = await createProject({ name: "P", svg: SVG, options: DEFAULT_PLOT_OPTIONS });
     await writeState({
       formatVersion: 1,
       activePlot: {
-        setupId: created.id,
+        projectId: created.id,
         options: DEFAULT_PLOT_OPTIONS,
         baked: created.baked,
         status: "paused",
@@ -160,7 +160,7 @@ describe("plotfiles store", () => {
   });
 
   it("recovers to default state when state.json is corrupt", async () => {
-    await fs.promises.mkdir(path.join(dir, "setups"), { recursive: true });
+    await fs.promises.mkdir(path.join(dir, "projects"), { recursive: true });
     await fs.promises.writeFile(path.join(dir, "state.json"), "not json at all", "utf8");
     expect(await readState()).toEqual({ formatVersion: 1, activePlot: null });
   });

@@ -9,7 +9,7 @@
 
 export const FEATURES = {
   /**
-   * Plotfiles: saving the current SVG and settings as a named project, and
+   * Projects: saving the current SVG and settings as a named project, and
    * listing, loading, renaming, duplicating, or deleting saved ones.
    *
    * OFF for the 0.2.0 release. The store, the format, and the REST layer all
@@ -21,5 +21,5 @@ export const FEATURES = {
    * which the plot lifecycle and resume-from-pin both depend on, and it has no
    * user-facing surface of its own.
    */
-  plotfiles: false,
+  projects: false,
 } as const;

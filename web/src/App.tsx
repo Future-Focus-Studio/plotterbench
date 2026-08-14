@@ -3,10 +3,10 @@ import InstructionList from "./InstructionList.js";
 import Modal from "./Modal.js";
 import NumberInput from "./NumberInput.js";
 import PageCanvas from "./PageCanvas.js";
-import SetupsBrowser from "./SetupsPanel.js";
+import ProjectsBrowser from "./ProjectsPanel.js";
 import SvgTree, { applyLayerColors, buildSvgTree, filterSvgByHidden, SvgTreeNode } from "./SvgTree.js";
 import { TEST_PATTERNS } from "./patterns.js";
-import { api, openWs, OptimizeStats, PlotOptions, PlotSetup, PlotSetupSummary, PortInfo, WsEvent } from "./api.js";
+import { api, openWs, OptimizeStats, PlotOptions, Project, ProjectSummary, PortInfo, WsEvent } from "./api.js";
 import { FEATURES } from "@shared/features.js";
 import { DEFAULT_PLOT_OPTIONS } from "@shared/types.js";
 import { lengthToMm } from "@shared/svg-units.js";
@@ -624,9 +624,9 @@ export default function App() {
   const [pinnedStartIndex, setPinnedStartIndex] = useState<number | null>(null);
   const [dragHover, setDragHover] = useState(false);
 
-  // Saved setups (plotfiles) and the modals for naming (save/rename) + delete.
-  const [setups, setSetups] = useState<PlotSetupSummary[]>([]);
-  const [setupsLoading, setSetupsLoading] = useState(false);
+  // Saved projects (projects) and the modals for naming (save/rename) + delete.
+  const [projects, setProjects] = useState<ProjectSummary[]>([]);
+  const [projectsLoading, setProjectsLoading] = useState(false);
   const [nameModal, setNameModal] = useState<{ mode: "save" | "rename"; id?: string; value: string } | null>(null);
   const [deleteModal, setDeleteModal] = useState<{ id: string; name: string } | null>(null);
   const [browseOpen, setBrowseOpen] = useState(false);
@@ -653,7 +653,7 @@ export default function App() {
         }
         // Pick the port to auto-connect. Prefer whichever port VID/PID-matches
         // a DrawCore plotter — the saved port is only a fallback for unusual
-        // setups where the plotter doesn't enumerate as a CH340.
+        // projects where the plotter doesn't enumerate as a CH340.
         const savedPath = settings.selectedPort;
         const portToUse =
           r.ports.find((p) => p.likelyPlotter)?.path ??
@@ -965,31 +965,31 @@ export default function App() {
     [pageW, pageH, displayOffsetX, displayOffsetY, displayParsed, displayWidthMm, drawSpeed, travelSpeed, penDownDelayMs, penUpDelayMs, penUpZ, penDownZ, penSpeedMmPerMin, penUpPercent, penDownPercent, flipX, flipY, swapXY, optimizePaths, reversePaths, testPatternOn]
   );
 
-  // ---- Setups (plotfiles) ----
-  const refreshSetups = useCallback(async () => {
-    setSetupsLoading(true);
+  // ---- Projects (projects) ----
+  const refreshProjects = useCallback(async () => {
+    setProjectsLoading(true);
     try {
-      const r = await api.listSetups();
-      setSetups(r.setups);
+      const r = await api.listProjects();
+      setProjects(r.projects);
     } catch (e) {
       setStatus({ msg: (e as Error).message, kind: "error" });
     } finally {
-      setSetupsLoading(false);
+      setProjectsLoading(false);
     }
   }, []);
 
-  useEffect(() => { if (FEATURES.plotfiles) refreshSetups(); }, [refreshSetups]);
+  useEffect(() => { if (FEATURES.projects) refreshProjects(); }, [refreshProjects]);
 
-  // Load a saved setup back into the editor: parse its SVG and restore every plot
+  // Load a saved project back into the editor: parse its SVG and restore every plot
   // option from the snapshot — the reverse of how `plotOptions` is derived from
   // `settings`. lockCenter is turned off so the saved offsets aren't recentered.
-  const applySetup = (setup: PlotSetup) => {
-    const p = parseSvg(setup.svg);
-    if (!p) { setStatus({ msg: "Setup has an unparseable SVG", kind: "error" }); return; }
-    const o = setup.options;
+  const applyProject = (project: Project) => {
+    const p = parseSvg(project.svg);
+    if (!p) { setStatus({ msg: "Project has an unparseable SVG", kind: "error" }); return; }
+    const o = project.options;
     const round1 = (n: number) => Math.round(n * 10) / 10;
     setParsed(p);
-    setFileName(setup.sourceFilename || setup.name);
+    setFileName(project.sourceFilename || project.name);
     setPageW(o.pageWidthMm);
     setPageH(o.pageHeightMm);
     setLockCenter(false);
@@ -1018,12 +1018,12 @@ export default function App() {
     setLayerLabels({});
     setLayerColors({});
     setPinnedStartIndex(null);
-    setStatus({ msg: `Loaded "${setup.name}"`, kind: "ok" });
+    setStatus({ msg: `Loaded "${project.name}"`, kind: "ok" });
   };
 
   const onLoadSetup = async (id: string) => {
     try {
-      applySetup(await api.getSetup(id));
+      applyProject(await api.getProject(id));
     } catch (e) {
       setStatus({ msg: (e as Error).message, kind: "error" });
     }
@@ -1035,7 +1035,7 @@ export default function App() {
   };
 
   const onDuplicateSetup = async (id: string) => {
-    try { await api.duplicateSetup(id); await refreshSetups(); }
+    try { await api.duplicateProject(id); await refreshProjects(); }
     catch (e) { setStatus({ msg: (e as Error).message, kind: "error" }); }
   };
 
@@ -1047,17 +1047,17 @@ export default function App() {
       if (nameModal.mode === "save") {
         if (!visibleSvg) { setStatus({ msg: "No visible content to save", kind: "warn" }); setNameModal(null); return; }
         // Persist the user's real optimize/reverse preferences, not the values a
-        // calibration pattern forces off in plotOptions. A saved setup records
+        // calibration pattern forces off in plotOptions. A saved project records
         // what the user chose; the calibration override applies to plotting.
-        await api.createSetup({
+        await api.createProject({
           name, sourceFilename: fileName, svg: visibleSvg,
           options: { ...plotOptions, optimizePaths, reversePaths },
         });
       } else {
-        await api.updateSetup(nameModal.id!, { name });
+        await api.updateProject(nameModal.id!, { name });
       }
       setNameModal(null);
-      await refreshSetups();
+      await refreshProjects();
     } catch (e) {
       setStatus({ msg: (e as Error).message, kind: "error" });
     }
@@ -1067,7 +1067,7 @@ export default function App() {
     if (!deleteModal) return;
     const { id } = deleteModal;
     setDeleteModal(null);
-    try { await api.deleteSetup(id); await refreshSetups(); }
+    try { await api.deleteProject(id); await refreshProjects(); }
     catch (e) { setStatus({ msg: (e as Error).message, kind: "error" }); }
   };
 
@@ -1401,9 +1401,9 @@ export default function App() {
         {connStatus && <div className={`status ${connStatus.kind === "error" ? "error" : connStatus.kind === "warn" ? "warn" : ""}`}>{connStatus.msg}</div>}
         </div>
 
-        {/* The whole Project section is the plotfiles feature (FEATURES.plotfiles),
+        {/* The whole Project section is the projects feature (FEATURES.projects),
             off for 0.2.0 — a heading with no controls under it reads as broken. */}
-        {FEATURES.plotfiles && <div className="section">
+        {FEATURES.projects && <div className="section">
         <h2>Project</h2>
         <div className="project-buttons">
           <button
@@ -1866,15 +1866,15 @@ export default function App() {
         <Modal
           open={nameModal !== null}
           onClose={() => setNameModal(null)}
-          title={nameModal?.mode === "rename" ? "Rename setup" : "Save setup"}
+          title={nameModal?.mode === "rename" ? "Rename project" : "Save project"}
         >
           <input
-            className="setup-name-input"
+            className="project-name-input"
             autoFocus
             value={nameModal?.value ?? ""}
             onChange={(e) => setNameModal((m) => (m ? { ...m, value: e.target.value } : m))}
             onKeyDown={(e) => { if (e.key === "Enter") confirmName(); }}
-            placeholder="Setup name"
+            placeholder="Project name"
           />
           <div className="modal-actions">
             <button className="secondary" onClick={() => setNameModal(null)}>Cancel</button>
@@ -1894,10 +1894,10 @@ export default function App() {
           </div>
         </Modal>
 
-        <Modal open={browseOpen && FEATURES.plotfiles} onClose={() => setBrowseOpen(false)} title="Open project">
-          <SetupsBrowser
-            setups={setups}
-            loading={setupsLoading}
+        <Modal open={browseOpen && FEATURES.projects} onClose={() => setBrowseOpen(false)} title="Open project">
+          <ProjectsBrowser
+            projects={projects}
+            loading={projectsLoading}
             onLoad={(id) => { setBrowseOpen(false); onLoadSetup(id); }}
             onRename={(id, currentName) => setNameModal({ mode: "rename", id, value: currentName })}
             onDuplicate={onDuplicateSetup}

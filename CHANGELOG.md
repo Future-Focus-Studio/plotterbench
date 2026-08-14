@@ -15,6 +15,17 @@ below, because they change what the plotter physically does. Only tagged
 ## [Unreleased]
 
 ### Fixed
+- A slow plot no longer aborts with a serial timeout. The reply budget was a flat
+  15 s, which one move can exceed at a low pen speed: a 400 mm travel at 25 mm/s
+  takes 16 s and killed the plot mid-stroke. A plotter acks a motion command when
+  it ACCEPTS it into its buffer, not when the motion finishes, so the wait falls
+  on whatever is sent next — the long travel returns at once and a 60 ms segment
+  behind it is the command left waiting 16 s. The drivers now track when the
+  device is expected to fall idle, and a move, a dwell, or a pen lift budgets for
+  that backlog plus its own duration. The fixed 15 s is the floor rather than the
+  whole budget, so a wedged firmware is still caught. A queued command also starts
+  its clock when it reaches the wire instead of when it was queued. No change to
+  the emitted command stream.
 - The SVG flattener now honours the viewport of a nested (non-root) `<svg>`
   element: its `x`/`y`, its `viewBox` scale and origin, and its
   `preserveAspectRatio` alignment. A `<use>` that resolves to an `<svg>` or a

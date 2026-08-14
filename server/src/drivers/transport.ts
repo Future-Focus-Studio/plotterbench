@@ -106,13 +106,22 @@ function friendlyOpenError(err: Error): Error {
   );
 }
 
+/**
+ * How long to wait for a reply when the command has no predictable duration
+ * (queries, mode changes). A command that leaves the device busy must NOT use
+ * this value directly — see `reserveMotionTimeout`.
+ */
+export const DEFAULT_TIMEOUT_MS = 15_000;
+
 interface PendingCommand {
   command: string;
   resolve: (reply: string[]) => void;
   reject: (err: Error) => void;
   lines: string[];
   expectOk: boolean;
-  timer: NodeJS.Timeout;
+  timeoutMs: number;
+  /** Started when the command reaches the wire, not when it is queued. */
+  timer: NodeJS.Timeout | null;
 }
 
 /**
@@ -130,6 +139,8 @@ export abstract class SerialTransport {
   private backendFactory: BackendFactory = nodeSerialBackend;
   private queue: PendingCommand[] = [];
   private current: PendingCommand | null = null;
+  /** Wall-clock time the device is expected to finish its queued motion. */
+  private deviceBusyUntilMs = 0;
 
   /** Serial baud rate for this device. */
   protected abstract readonly baudRate: number;
@@ -201,6 +212,7 @@ export abstract class SerialTransport {
   async open(path: string): Promise<void> {
     if (this.backend?.isOpen) await this.close();
 
+    this.clearMotionBacklog();
     this.backend = this.backendFactory(path, this.baudRate, this.delimiter, {
       onLine: (line) => this.onLine(line),
       onClose: () => this.onClose(),
@@ -220,6 +232,7 @@ export abstract class SerialTransport {
     if (!this.backend) return;
     const b = this.backend;
     this.backend = null;
+    this.clearMotionBacklog();
     await b.close();
     this.flushPending(new Error("Serial port closed"));
     this.log("closed");
@@ -228,7 +241,7 @@ export abstract class SerialTransport {
   // ---- Command queue ----
 
   send(command: string, opts: SendOptions = {}): Promise<string[]> {
-    const timeoutMs = opts.timeoutMs ?? 15_000;
+    const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     const expectOk = opts.expectOk ?? this.expectsOk(command);
     return new Promise<string[]>((resolve, reject) => {
       if (!this.backend?.isOpen) return reject(new Error("Not connected"));
@@ -238,11 +251,55 @@ export abstract class SerialTransport {
         reject,
         lines: [],
         expectOk,
-        timer: setTimeout(() => this.onTimeout(pending, timeoutMs), timeoutMs),
+        timeoutMs,
+        timer: null,
       };
       this.queue.push(pending);
       this.pump();
     });
+  }
+
+  /**
+   * Reserve the reply budget for a command that holds the device busy for a
+   * known time — a move, a dwell, or a pen lift with a settle delay.
+   *
+   * The budget cannot come from that command's own duration alone. A plotter
+   * acks a motion command when it ACCEPTS it into its buffer, not when the
+   * motion finishes, so the wait lands on whatever is sent NEXT: a 16 s travel
+   * returns its ack at once, and the 60 ms segment behind it is the command that
+   * waits 16 s. Both an EBB (one-deep FIFO) and Grbl (a multi-block planner)
+   * behave this way, so a per-command budget puts the allowance on the wrong
+   * command every time.
+   *
+   * Track instead when the device is expected to fall idle. The backlog is
+   * whatever remains of that at the moment we send, and the budget covers the
+   * backlog plus this command's own duration. Doubling absorbs a device running
+   * slower than commanded (acceleration ramps, step-rate stretching, servo
+   * settling), and DEFAULT_TIMEOUT_MS covers the serial round trip. The result
+   * is never below DEFAULT_TIMEOUT_MS, so a wedged firmware is still caught —
+   * just not a slow one.
+   *
+   * Call once per command actually sent: it records the reservation as well as
+   * returning the timeout. Over-reserving is harmless (the backlog drains
+   * against the wall clock and can only lengthen a timeout), which is why a
+   * command that later fails to send needs no correction.
+   */
+  protected reserveMotionTimeout(expectedDurationMs: number): number {
+    const duration =
+      Number.isFinite(expectedDurationMs) && expectedDurationMs > 0 ? expectedDurationMs : 0;
+    const now = Date.now();
+    // Anything already queued and not yet executed. Clamping to `now` drains the
+    // reservation as the device works through it, so a machine that keeps up
+    // never accumulates a phantom backlog.
+    const busyUntil = Math.max(this.deviceBusyUntilMs, now);
+    const backlogMs = busyUntil - now;
+    this.deviceBusyUntilMs = busyUntil + duration;
+    return DEFAULT_TIMEOUT_MS + Math.ceil((backlogMs + duration) * 2);
+  }
+
+  /** Forget the device's motion backlog — it cannot outlive a port session. */
+  protected clearMotionBacklog() {
+    this.deviceBusyUntilMs = 0;
   }
 
   protected writeRaw(data: string): Promise<void> {
@@ -259,14 +316,22 @@ export abstract class SerialTransport {
     if (this.current || this.queue.length === 0) return;
     const next = this.queue.shift()!;
     this.current = next;
+    // Start the clock here, not in send(): a command that waits its turn behind
+    // a long move must not spend its own budget while it sits in the queue.
+    next.timer = setTimeout(() => this.onTimeout(next, next.timeoutMs), next.timeoutMs);
     this.log("TX →", next.command);
     this.backend!.write(next.command + this.lineTerminator).catch((err: Error) => {
       if (this.current !== next) return;
-      clearTimeout(next.timer);
+      this.clearTimer(next);
       this.current = null;
       next.reject(err);
       this.pump();
     });
+  }
+
+  private clearTimer(pending: PendingCommand) {
+    if (pending.timer) clearTimeout(pending.timer);
+    pending.timer = null;
   }
 
   private onLine(raw: string) {
@@ -277,7 +342,7 @@ export abstract class SerialTransport {
     if (this.isOk(line)) {
       const done = this.current;
       this.current = null;
-      clearTimeout(done.timer);
+      this.clearTimer(done);
       done.resolve(done.lines);
       this.pump();
       return;
@@ -286,7 +351,7 @@ export abstract class SerialTransport {
     if (errText) {
       const done = this.current;
       this.current = null;
-      clearTimeout(done.timer);
+      this.clearTimer(done);
       done.reject(new Error(`Plotter ${errText} (after "${done.command}")`));
       this.pump();
       return;
@@ -297,7 +362,7 @@ export abstract class SerialTransport {
     if (!this.current.expectOk && line.length > 0) {
       const done = this.current;
       this.current = null;
-      clearTimeout(done.timer);
+      this.clearTimer(done);
       done.resolve(done.lines);
       this.pump();
     }
@@ -325,7 +390,7 @@ export abstract class SerialTransport {
     if (this.current) {
       const done = this.current;
       this.current = null;
-      clearTimeout(done.timer);
+      this.clearTimer(done);
       done.reject(err);
       this.pump();
     }
@@ -336,7 +401,7 @@ export abstract class SerialTransport {
     this.current = null;
     this.queue = [];
     for (const c of all) {
-      clearTimeout(c.timer);
+      this.clearTimer(c);
       c.reject(err);
     }
   }

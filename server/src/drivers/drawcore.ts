@@ -26,6 +26,14 @@ export class DrawCoreDriver extends SerialTransport implements PlotterDriver {
 
   protected readonly baudRate = 115200;
 
+  // Tracked only to estimate how long a move will take, so the reply timeout can
+  // scale with it (see moveTo). The firmware owns the real position; nothing
+  // here is ever sent to the device, and drift in these values costs nothing
+  // more than a slightly wrong timeout budget.
+  private lastXmm = 0;
+  private lastYmm = 0;
+  private lastFeedMmPerMin: number | null = null;
+
   constructor() {
     super(DrawCoreDriver.id);
     // Queries that reply with a data line instead of "ok".
@@ -78,6 +86,8 @@ export class DrawCoreDriver extends SerialTransport implements PlotterDriver {
     // Set current X/Y as origin. We deliberately do NOT zero Z — the Z axis is
     // the pen servo, whose position is meaningful in firmware units.
     await this.send("G92 X0 Y0");
+    this.lastXmm = 0;
+    this.lastYmm = 0;
   }
 
   /**
@@ -88,6 +98,8 @@ export class DrawCoreDriver extends SerialTransport implements PlotterDriver {
    */
   async setPosition(xMm: number, yMm: number) {
     await this.send(`G92 X${xMm.toFixed(3)} Y${yMm.toFixed(3)}`);
+    this.lastXmm = xMm;
+    this.lastYmm = yMm;
   }
 
   /**
@@ -98,31 +110,59 @@ export class DrawCoreDriver extends SerialTransport implements PlotterDriver {
    */
   async penUp(pen: PenSettings) {
     await this.send(`G90 G1 Z${pen.penUpZ.toFixed(2)} F${Math.round(pen.penSpeedMmPerMin)}`);
+    // F is modal in Grbl, so this pen move also becomes the feed for the next
+    // XY move if nothing sets one in between. Track it (see moveTo).
+    this.lastFeedMmPerMin = pen.penSpeedMmPerMin;
   }
 
   async penDown(pen: PenSettings) {
     await this.send(`G90 G1 Z${pen.penDownZ.toFixed(2)} F${Math.round(pen.penSpeedMmPerMin)}`);
+    this.lastFeedMmPerMin = pen.penSpeedMmPerMin;
   }
 
-  /** Absolute linear move to (xMm, yMm) at the current feed rate. */
+  /**
+   * Absolute linear move to (xMm, yMm) at the current feed rate. Grbl acks a G1
+   * as soon as it fits in the planner buffer, so the ack for a queued move can
+   * come back long before the carriage has drawn it. The wait lands on a later
+   * command instead, once that buffer fills. Estimate this move's duration from
+   * the distance and the feed rate, and let reserveMotionTimeout carry it
+   * forward as backlog.
+   */
   async moveTo(xMm: number, yMm: number, feedMmPerMin?: number) {
     const feed = feedMmPerMin != null ? ` F${Math.round(feedMmPerMin)}` : "";
-    await this.send(`G90 G1 X${xMm.toFixed(3)} Y${yMm.toFixed(3)}${feed}`);
+    const effectiveFeed = feedMmPerMin ?? this.lastFeedMmPerMin;
+    const distMm = Math.hypot(xMm - this.lastXmm, yMm - this.lastYmm);
+    const durationMs =
+      effectiveFeed && effectiveFeed > 0 ? (distMm / effectiveFeed) * 60_000 : 0;
+
+    await this.send(`G90 G1 X${xMm.toFixed(3)} Y${yMm.toFixed(3)}${feed}`, {
+      timeoutMs: this.reserveMotionTimeout(durationMs),
+    });
+
+    this.lastXmm = xMm;
+    this.lastYmm = yMm;
+    if (feedMmPerMin != null) this.lastFeedMmPerMin = feedMmPerMin;
   }
 
   /** Set the feed rate without issuing a move. */
   async setFeed(feedMmPerMin: number) {
     await this.send(`G1 F${Math.round(feedMmPerMin)}`);
+    this.lastFeedMmPerMin = feedMmPerMin;
   }
 
   async dwellSeconds(sec: number) {
-    await this.send(`G4 P${sec.toFixed(3)}`);
+    // Grbl acks G4 only after the dwell has elapsed, so the wait scales with it.
+    await this.send(`G4 P${sec.toFixed(3)}`, {
+      timeoutMs: this.reserveMotionTimeout(sec * 1000),
+    });
   }
 
   async home() {
     // $H runs a limit-switch homing cycle if the plotter has limits and is
     // configured for homing. If not, this command errors; caller can catch.
     await this.send("$H", { timeoutMs: 60_000 });
+    this.lastXmm = 0;
+    this.lastYmm = 0;
   }
 
   async sleep() {

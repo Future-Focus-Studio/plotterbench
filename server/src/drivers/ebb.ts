@@ -232,8 +232,12 @@ export class EBBDriver extends SerialTransport implements PlotterDriver {
 
     const travelPercent = Math.abs(upPercent - downPercent);
     const delayMs = Math.round(SERVO_SETTLE_BASE_MS + SERVO_SETTLE_PER_PERCENT_MS * travelPercent);
-    // SP,1 = pen up, SP,0 = pen down.
-    await this.send(`SP,${up ? 1 : 0},${delayMs}`);
+    // SP,1 = pen up, SP,0 = pen down. The delay keeps the board busy exactly as
+    // a move does, so reserve it against the backlog too — otherwise the command
+    // behind the pen lift inherits an unbudgeted wait.
+    await this.send(`SP,${up ? 1 : 0},${delayMs}`, {
+      timeoutMs: this.reserveMotionTimeout(delayMs),
+    });
   }
 
   // ---- Motion ----
@@ -284,7 +288,11 @@ export class EBBDriver extends SerialTransport implements PlotterDriver {
     durationMs = Math.max(durationMs, minDurationMs, 1);
 
     // SM,<duration_ms>,<motor1 steps>,<motor2 steps>
-    await this.send(`SM,${durationMs},${dM1},${dM2}`);
+    // The EBB acks an SM only once it can accept the next one, so the reply is
+    // late by about the move's own duration. Size the timeout from durationMs.
+    await this.send(`SM,${durationMs},${dM1},${dM2}`, {
+      timeoutMs: this.reserveMotionTimeout(durationMs),
+    });
 
     this.motor1Steps = targetM1;
     this.motor2Steps = targetM2;
@@ -297,7 +305,9 @@ export class EBBDriver extends SerialTransport implements PlotterDriver {
     // long pauses don't monopolize the command pipeline.
     while (remainingMs > 0) {
       const chunk = Math.min(remainingMs, MAX_PAUSE_CHUNK_MS);
-      await this.send(`SM,${Math.max(chunk, 1)},0,0`);
+      await this.send(`SM,${Math.max(chunk, 1)},0,0`, {
+        timeoutMs: this.reserveMotionTimeout(chunk),
+      });
       remainingMs -= chunk;
     }
   }

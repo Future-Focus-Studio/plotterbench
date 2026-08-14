@@ -33,6 +33,14 @@ export interface VirtualFirmwareOptions {
    * bare "ok" ack). Defaults to the single-letter "v"/"V" both protocols use.
    */
   isVersionQuery?: (command: string) => boolean;
+  /**
+   * Hold a reply for this many milliseconds to simulate a device that is busy.
+   * Pass a function to vary the delay per command — real firmware acks a move on
+   * ACCEPTANCE into its buffer and makes the NEXT command absorb the wait, so a
+   * faithful stand-in answers the long move at once and stalls the one behind it.
+   * Used by the reply-timeout tests. Defaults to 0, which replies on a microtask.
+   */
+  replyDelayMs?: number | ((command: string) => number);
 }
 
 const DEFAULT_IS_VERSION_QUERY = (command: string) => command.trim().toLowerCase() === "v";
@@ -65,9 +73,13 @@ function capturingBackend(capture: CommandCapture, fw: VirtualFirmwareOptions): 
         const command = data.replace(/[\r\n]+$/, "");
         if (command.length > 0) capture.commands.push(command);
         const reply = isVersionQuery(command) ? fw.version : "ok";
-        queueMicrotask(() => {
+        const deliver = () => {
           if (open) handlers.onLine(reply);
-        });
+        };
+        const delayMs =
+          typeof fw.replyDelayMs === "function" ? fw.replyDelayMs(command) : fw.replyDelayMs;
+        if (delayMs && delayMs > 0) setTimeout(deliver, delayMs);
+        else queueMicrotask(deliver);
       },
     };
   };

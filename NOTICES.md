@@ -12,8 +12,10 @@ public protocol documentation and the observable behavior of the hardware:
 
 - **DrawCore** (`server/src/drivers/drawcore.ts`) — the UUNA TEK iDraw / DrawCore
   Grbl-derived G-code interface, reimplemented for interoperability from the
-  public Grbl G-code reference and the documented behavior of the UUNA TEK
-  Inkscape extensions.
+  public Grbl G-code reference and the observable behavior of the hardware. The
+  UUNA TEK Inkscape extensions were consulted to cross-check the wire protocol,
+  specifically the **MIT-licensed** `drawcore_plotink` package acknowledged
+  below.
 - **EBB / EiBotBoard** (`server/src/drivers/ebb.ts`) — the AxiDraw-family serial
   protocol, reimplemented from Evil Mad Scientist's **public EBB command
   reference** (<https://evil-mad.github.io/EggBot/ebb.html>).
@@ -21,10 +23,11 @@ public protocol documentation and the observable behavior of the hardware:
 No source code from any third-party project was copied or transliterated into
 Plotterbench. Reimplementing a published protocol for interoperability is the
 express intent of these protocols' public documentation. Protocol *facts* — the
-command names and argument formats (`SM`, `SP`, `SC`, `EM`, `V`, `CS`), USB
-VID/PID identifiers, the H-bot/CoreXY step relationship, microstepping step
-counts, and the EBB's servo-position time units — are not copyrightable; their
-use is what interoperability requires.
+command names and argument formats (`SM`, `SP`, `SC`, `EM`, `V`, `CS` on EBB;
+`G1`, `G4`, `G90`, `G92`, `$H`, `$B`, `$QP`, `$SLP` on DrawCore), USB VID/PID
+identifiers, the H-bot/CoreXY step relationship, microstepping step counts, and
+the EBB's servo-position time units — are not copyrightable; their use is what
+interoperability requires.
 
 ## Provenance of numeric calibration values
 
@@ -52,6 +55,23 @@ motion and pen logic are independent and substantially simpler. The reference
 materials themselves are kept out of version control (`reference_drivers/` is
 git-ignored) and are not redistributed.
 
+## Note on the GPL-licensed iDraw Inkscape extension
+
+The UUNA TEK iDraw Inkscape extension ships two packages under different terms.
+The `idraw2_0internal` package (`idraw.py`, `motion.py`, `pen_handling.py`,
+`serial_utils.py`, `dripfeed.py`, etc.) is licensed under the **GNU GPL
+v2-or-later**. It was reviewed only to identify which package carries the wire
+protocol, and to confirm that Plotterbench needs nothing from it. **No code, and
+no copyrightable expression, from those GPL files was copied or translated into
+Plotterbench.** In particular, that package's trajectory planner, its
+pen-handling state machine, its dripfeed command queue, and its SVG digest and
+clipping code were **deliberately not used**. Plotterbench's DrawCore driver
+issues absolute `G90 G1` moves and plans no motion of its own, because the
+Grbl-derived firmware plans its own acceleration. Everything Plotterbench needed
+from the extension bundle came instead from the MIT-licensed `drawcore_plotink`
+package acknowledged below. As with the AxiDraw reference, these materials are
+kept out of version control and are not redistributed.
+
 ## Acknowledgements
 
 ### plotink — Evil Mad Scientist Laboratories (MIT License)
@@ -69,6 +89,44 @@ implementation; no `plotink` code was copied.
 The MIT License (MIT)
 
 Copyright (c) Windell H. Oskay, Evil Mad Scientist Laboratories
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+### drawcore_plotink — UUNA TEK / iDraw team (MIT License)
+
+`drawcore_plotink` is the MIT-licensed Python package distributed inside the
+UUNA TEK iDraw Inkscape extension, and it is that bundle's DrawCore counterpart
+to Evil Mad Scientist's `plotink`. We consulted it (notably `drawcore_serial.py`
+and `drawcore_motion.py`) to **cross-check the DrawCore wire protocol**: the USB
+VID/PID pairs that identify the board, the 115200 baud rate, the `$B`-then-`v`
+version handshake and its `DrawCore` reply prefix, the set of query commands that
+return no `ok` acknowledgement, the `$H`, `$SLP` and `$QP` commands, and the use
+of a `G1` `Z` move to drive the pen servo. Plotterbench's DrawCore driver is an
+independent TypeScript implementation; no `drawcore_plotink` code was copied or
+transliterated. Its MIT terms permit this use, and its notice is reproduced here
+as those terms require.
+
+```
+The MIT License (MIT)
+
+Copyright (c) 2025 idraw team
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -315,6 +373,7 @@ specification for Plotterbench's EBB driver.
 
 ---
 
-*"AxiDraw", "EggBot", and "NextDraw" are trademarks of their respective owners.
-Plotterbench is an independent, unaffiliated tool that interoperates with these
-machines; references to them describe compatibility only.*
+*"AxiDraw", "EggBot", "NextDraw", "UUNA TEK", "iDraw", and "DrawCore" are
+trademarks of their respective owners. Plotterbench is an independent,
+unaffiliated tool that interoperates with these machines; references to them
+describe compatibility only.*

@@ -141,6 +141,8 @@ export abstract class SerialTransport {
   private current: PendingCommand | null = null;
   /** Wall-clock time the device is expected to finish its queued motion. */
   private deviceBusyUntilMs = 0;
+  /** Event-loop wake timer. It runs only while a command waits for a reply. See startWake. */
+  private wakeTimer: NodeJS.Timeout | null = null;
 
   /** Serial baud rate for this device. */
   protected abstract readonly baudRate: number;
@@ -312,10 +314,38 @@ export abstract class SerialTransport {
     return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
+  /**
+   * Keep the event loop awake while a command waits for its reply.
+   *
+   * The serialport native bindings deliver read and write completions from a
+   * raw libuv callback. On Node 26 the promise work that this callback queues
+   * does not run until some other event wakes the loop. The reply is then held
+   * until the next write or timer, often for a second or more, and some replies
+   * are lost. A 1 ms timer gives the loop a regular wake-up, and Node runs the
+   * held promise work after each timer callback. The timer runs only while a
+   * command is on the wire, so an idle connection costs nothing.
+   */
+  private startWake() {
+    if (this.wakeTimer) return;
+    this.wakeTimer = setInterval(() => {}, 1);
+    this.wakeTimer.unref();
+  }
+
+  private stopWake() {
+    if (!this.wakeTimer) return;
+    clearInterval(this.wakeTimer);
+    this.wakeTimer = null;
+  }
+
   private pump() {
-    if (this.current || this.queue.length === 0) return;
+    if (this.current) return;
+    if (this.queue.length === 0) {
+      this.stopWake();
+      return;
+    }
     const next = this.queue.shift()!;
     this.current = next;
+    this.startWake();
     // Start the clock here, not in send(): a command that waits its turn behind
     // a long move must not spend its own budget while it sits in the queue.
     next.timer = setTimeout(() => this.onTimeout(next, next.timeoutMs), next.timeoutMs);
@@ -400,6 +430,7 @@ export abstract class SerialTransport {
     const all = [this.current, ...this.queue].filter(Boolean) as PendingCommand[];
     this.current = null;
     this.queue = [];
+    this.stopWake();
     for (const c of all) {
       this.clearTimer(c);
       c.reject(err);
